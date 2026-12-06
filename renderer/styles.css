@@ -370,6 +370,13 @@ button:focus-visible { outline: 2px solid rgba(124, 134, 245, 0.65); outline-off
 .connect-row .input { flex: 1; min-width: 0; }
 .connect-row .btn { flex: none; padding: 10px 14px; }
 
+.connect-primary { margin-top: 2px; }
+.connect-primary .connect-row { flex-wrap: wrap; }
+.connect-primary .connect-row .input { flex: 1 1 180px; }
+.connect-primary .connect-row .btn { flex: 1 1 100%; width: 100%; padding: 11px 14px; }
+.connect-primary .hint { font-size: 12px; line-height: 1.55; }
+.auth-server .auth-card { max-width: 440px; }
+
 .invite-box {
   margin-top: 16px;
   padding: 12px;

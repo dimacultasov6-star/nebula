@@ -88,6 +88,7 @@ const state = {
   typingSentAt: 0,
   loadSeq: 0,
   started: false,
+  authMode: 'login',
   prefs: { notifications: true, closeToTray: true },
   autoLaunch: false,
   discover: [],
@@ -130,6 +131,11 @@ function serverLabel() {
 }
 
 function api(path, options = {}) {
+  if (ANDROID_APP && !state.serverBase) {
+    const err = new Error('Сначала подключитесь к серверу Nebula.');
+    err.noServer = true;
+    return Promise.reject(err);
+  }
   const opts = { method: options.method || 'GET', headers: {} };
   if (state.token) opts.headers['X-Token'] = state.token;
   const body = options.body;
@@ -503,19 +509,30 @@ async function connectToServer(address) {
   const base = normalizeBase(address);
   if (!base) {
     toast('Введите адрес вида 192.168.1.5:7310', 'error');
-    return;
+    return false;
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), 6000);
   try {
     const res = await fetch(base + '/api/info', { cache: 'no-store', signal: controller.signal });
     if (!res.ok) throw new Error('bad status');
     const info = await res.json();
     if (!info || info.name !== 'Nebula') throw new Error('not nebula');
-    toast('Подключаемся к ' + base.replace(/^https?:\/\//i, '') + '…', 'success');
-    setTimeout(() => setServer(base), 350);
+    localStorage.setItem('nebula_server', base);
+    localStorage.removeItem('nebula_token');
+    state.serverBase = base;
+    state.token = '';
+    state.info = info;
+    toast('Подключено к ' + base.replace(/^https?:\/\//i, ''), 'success');
+    if (state.started) {
+      setTimeout(() => location.reload(), 300);
+    } else {
+      renderAuth(state.authMode || 'login');
+    }
+    return true;
   } catch (e) {
     toast('Сервер не отвечает. Проверьте адрес и сеть.', 'error');
+    return false;
   } finally {
     clearTimeout(timer);
   }
@@ -666,9 +683,56 @@ function renderAuth(mode, notice) {
   const isLogin = mode === 'login';
   const remote = !!state.serverBase;
   const needsServer = ANDROID_APP && !remote;
+  state.authMode = mode;
+
+  const connectForm =
+    '<form class="server-connect' + (needsServer ? ' connect-primary' : '') + '" data-server-form' + (needsServer ? '' : ' hidden') + '>' +
+      '<label class="field-label">Адрес сервера</label>' +
+      '<div class="connect-row">' +
+        '<input class="input" name="address" placeholder="192.168.1.5:7310" autocomplete="off" inputmode="url" value="' + esc(remote ? serverLabel() : '') + '">' +
+        '<button class="btn primary" type="submit">' + (needsServer ? 'Подключиться' : 'Войти') + '</button>' +
+      '</div>' +
+      '<p class="hint">' + (ANDROID_APP
+        ? 'Введите адрес сервера Nebula, который сообщил владелец, например 192.168.1.5:7310. Телефон и компьютер должны быть в одной сети или VPN. Если не подключается, разрешите Nebula доступ в брандмауэре Windows.'
+        : 'Попросите друга открыть «Файл → Скопировать адрес для приглашения».') + '</p>' +
+      (remote ? '<button class="link-btn" type="button" data-server-local>Вернуться на этот компьютер</button>' : '') +
+    '</form>';
+
+  const credentials =
+    '<div class="auth-tabs">' +
+      '<button class="auth-tab ' + (isLogin ? 'active' : '') + '" data-auth-tab="login">Вход</button>' +
+      '<button class="auth-tab ' + (!isLogin ? 'active' : '') + '" data-auth-tab="register">Регистрация</button>' +
+    '</div>' +
+    '<form id="auth-form" autocomplete="off">' +
+      (isLogin ? '' :
+        '<label class="field-label">Отображаемое имя</label>' +
+        '<input class="input" name="displayName" maxlength="32" placeholder="Как вас называть?">') +
+      '<label class="field-label">Имя пользователя</label>' +
+      '<input class="input" name="username" maxlength="20" placeholder="например, alex" autocomplete="username" required>' +
+      '<label class="field-label">Пароль</label>' +
+      '<input class="input" type="password" name="password" maxlength="64" placeholder="Минимум 4 символа" autocomplete="' + (isLogin ? 'current-password' : 'new-password') + '" required>' +
+      (notice ? '<div class="auth-error">' + esc(notice) + '</div>' : '<div class="auth-error" hidden></div>') +
+      '<button class="btn primary auth-submit" type="submit">' + (isLogin ? 'Войти' : 'Создать аккаунт') + '</button>' +
+    '</form>';
+
+  const cardBody = needsServer
+    ? '<h2>Подключение к серверу</h2>' +
+      '<p class="auth-sub">Сначала укажите адрес компьютера, на котором запущен Nebula. После подключения вы сможете войти или создать аккаунт.</p>' +
+      connectForm
+    : '<h2>' + (isLogin ? 'С возвращением' : 'Создать аккаунт') + '</h2>' +
+      '<p class="auth-sub">' + (isLogin ? 'Войдите, чтобы продолжить общение.' : 'Имя и пароль — больше ничего не нужно.') + '</p>' +
+      credentials +
+      '<div class="server-line">' +
+        '<span class="server-dot"></span>' +
+        '<span class="server-caption">Сервер</span>' +
+        '<b data-server-label>' + esc(serverLabel()) + '</b>' +
+        '<button class="link-btn" type="button" data-server-toggle>' + (remote ? 'Сменить' : 'Подключиться') + '</button>' +
+      '</div>' +
+      connectForm +
+      inviteBoxHtml(true);
 
   root.innerHTML =
-    '<div class="auth">' +
+    '<div class="auth' + (needsServer ? ' auth-server' : '') + '">' +
       '<section class="auth-visual">' +
         '<div class="visual-orb orb-a"></div>' +
         '<div class="visual-orb orb-b"></div>' +
@@ -691,41 +755,7 @@ function renderAuth(mode, notice) {
       '<section class="auth-side">' +
         '<div class="auth-card">' +
           '<div class="auth-card-brand"><span class="brand-mark small">' + ICONS.logo + '</span><span>Nebula</span></div>' +
-          '<h2>' + (isLogin ? 'С возвращением' : 'Создать аккаунт') + '</h2>' +
-          '<p class="auth-sub">' + (isLogin ? 'Войдите, чтобы продолжить общение.' : 'Имя и пароль — больше ничего не нужно.') + '</p>' +
-          '<div class="auth-tabs">' +
-            '<button class="auth-tab ' + (isLogin ? 'active' : '') + '" data-auth-tab="login">Вход</button>' +
-            '<button class="auth-tab ' + (!isLogin ? 'active' : '') + '" data-auth-tab="register">Регистрация</button>' +
-          '</div>' +
-          '<form id="auth-form" autocomplete="off">' +
-            (isLogin ? '' :
-              '<label class="field-label">Отображаемое имя</label>' +
-              '<input class="input" name="displayName" maxlength="32" placeholder="Как вас называть?">') +
-            '<label class="field-label">Имя пользователя</label>' +
-            '<input class="input" name="username" maxlength="20" placeholder="например, alex" autocomplete="username" required>' +
-            '<label class="field-label">Пароль</label>' +
-            '<input class="input" type="password" name="password" maxlength="64" placeholder="Минимум 4 символа" autocomplete="' + (isLogin ? 'current-password' : 'new-password') + '" required>' +
-            (notice ? '<div class="auth-error">' + esc(notice) + '</div>' : '<div class="auth-error" hidden></div>') +
-            '<button class="btn primary auth-submit" type="submit">' + (isLogin ? 'Войти' : 'Создать аккаунт') + '</button>' +
-          '</form>' +
-          '<div class="server-line">' +
-            '<span class="server-dot"></span>' +
-            '<span class="server-caption">Сервер</span>' +
-            '<b data-server-label>' + esc(serverLabel()) + '</b>' +
-            '<button class="link-btn" type="button" data-server-toggle>' + (remote ? 'Сменить' : (ANDROID_APP ? 'Указать адрес' : 'Подключиться')) + '</button>' +
-          '</div>' +
-          '<form class="server-connect" data-server-form' + (needsServer ? '' : ' hidden') + '>' +
-            '<label class="field-label">Адрес сервера</label>' +
-            '<div class="connect-row">' +
-              '<input class="input" name="address" placeholder="192.168.1.5:7310" autocomplete="off" inputmode="url" value="' + esc(remote ? serverLabel() : '') + '">' +
-              '<button class="btn primary" type="submit">Войти</button>' +
-            '</div>' +
-            '<p class="hint">' + (ANDROID_APP
-              ? 'Введите адрес сервера Nebula, который сообщил владелец, например 192.168.1.5:7310. Телефон и компьютер должны быть в одной сети или VPN.'
-              : 'Попросите друга открыть «Файл → Скопировать адрес для приглашения».') + '</p>' +
-            (remote ? '<button class="link-btn" type="button" data-server-local>Вернуться на этот компьютер</button>' : '') +
-          '</form>' +
-          inviteBoxHtml(true) +
+          cardBody +
         '</div>' +
         '<p class="auth-legal">Локальная сеть · Данные на вашем компьютере</p>' +
       '</section>' +
@@ -756,7 +786,7 @@ function renderAuth(mode, notice) {
   root.querySelector('[data-action="copy-invite"]')?.addEventListener('click', () => copyText(inviteText()));
 
   const form = root.querySelector('#auth-form');
-  form.addEventListener('submit', async (e) => {
+  if (form) form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const errorEl = root.querySelector('.auth-error');
     const submit = form.querySelector('button[type="submit"]');
@@ -765,6 +795,15 @@ function renderAuth(mode, notice) {
     const label = submit.textContent;
     submit.textContent = isLogin ? 'Входим…' : 'Создаём…';
     if (errorEl) errorEl.hidden = true;
+    if (ANDROID_APP && !state.serverBase) {
+      if (errorEl) {
+        errorEl.textContent = 'Сначала подключитесь к серверу Nebula.';
+        errorEl.hidden = false;
+      }
+      submit.disabled = false;
+      submit.textContent = label;
+      return;
+    }
     try {
       const res = await api(isLogin ? '/login' : '/register', { method: 'POST', body: payload });
       state.token = res.token;
@@ -777,7 +816,7 @@ function renderAuth(mode, notice) {
       if (errorEl) {
         errorEl.textContent = err.status
           ? err.message
-          : 'Сервер не отвечает. Проверьте подключение.';
+          : (err.noServer ? err.message : 'Сервер не отвечает. Проверьте подключение.');
         errorEl.hidden = false;
       }
       submit.disabled = false;

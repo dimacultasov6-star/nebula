@@ -413,6 +413,20 @@ async function createWindow(options = {}) {
 
   if (!mainWindow) mainWindow = win;
 
+  if (process.env.NEBULA_UA) {
+    win.webContents.setUserAgent(process.env.NEBULA_UA);
+  }
+
+  if (process.env.NEBULA_RESET_STORAGE) {
+    try {
+      await session.defaultSession.clearStorageData({
+        storages: ['localstorage', 'indexdb', 'websql', 'cookies', 'serviceworkers']
+      });
+    } catch (e) {
+      logStartup('не удалось очистить хранилище: ' + (e && e.message ? e.message : e));
+    }
+  }
+
   win.once('ready-to-show', () => {
     if (!START_HIDDEN || win !== mainWindow) win.show();
   });
