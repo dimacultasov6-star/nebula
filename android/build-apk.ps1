@@ -1,4 +1,4 @@
-﻿# Nebula — сборка APK без Gradle.
+# Nebula — сборка APK без Gradle.
 # Использует только Android SDK (aapt2, d8, zipalign, apksigner) и JDK.
 # Запуск:  powershell -ExecutionPolicy Bypass -File android\build-apk.ps1
 #
@@ -45,13 +45,13 @@ $baseApk = Join-Path $work 'base.apk'
   -A $assets `
   --java $gen `
   --min-sdk-version 23 --target-sdk-version 34 `
-  --version-code 1 --version-name 1.0.0 `
+  --version-code 2 --version-name 2.0.0 `
   --auto-add-overlay `
   (Join-Path $work 'res.zip')
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 link завершился с ошибкой' }
 
 Write-Host '3/6  Компилирую Java (javac)…'
-$sources = @((Join-Path $app 'src\main\java\com\dimacode\nebula\MainActivity.java'))
+$sources = @(Get-ChildItem (Join-Path $app 'src\main\java') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
 $sources += Get-ChildItem $gen -Recurse -Filter 'R.java' | ForEach-Object { $_.FullName }
 & javac -encoding UTF-8 -source 8 -target 8 -bootclasspath $androidJar -d $classes @sources
 if ($LASTEXITCODE -ne 0) { throw 'javac завершился с ошибкой' }
@@ -98,7 +98,7 @@ if (Test-Path $keystoreSource) {
   Copy-Item $keystore $keystoreSource -Force
 }
 
-$outTemp = Join-Path $work 'Nebula-1.0.0.apk'
+$outTemp = Join-Path $work 'Nebula-2.0.0.apk'
 & (Join-Path $buildTools 'apksigner.bat') sign `
   --ks $keystore --ks-key-alias nebula `
   --ks-pass "pass:$pass" --key-pass "pass:$pass" `
@@ -110,7 +110,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Подпись APK не прошла пров�
 
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-$out = Join-Path $dist 'Nebula-1.0.0.apk'
+$out = Join-Path $dist 'Nebula-2.0.0.apk'
 Copy-Item $outTemp $out -Force
 
 $sizeMb = [math]::Round((Get-Item $out).Length / 1MB, 2)

@@ -1,764 +1,566 @@
 'use strict';
 
 /* ============================================================
-   Nebula — сообщения, композер, действия в чате
+   Nebula 2.0 — переписка, вложения, голосовые
    ============================================================ */
 
-function loadMessages(id) {
-  const seq = ++state.loadSeq;
-  api('/conversations/' + id + '/messages')
-    .then((res) => {
-      if (seq !== state.loadSeq || state.view.id !== id) return;
-      state.messages = res.messages || [];
-      renderAttachPreview();
-      renderMessages(true);
-    })
-    .catch((err) => toast(err.message, 'error'));
-}
+(function (global) {
+  const UI = global.NebulaUI;
+  const P = global.NebulaProtocol;
+  const Store = global.NebulaStore;
+  const Net = global.NebulaNet;
+  const esc = UI.esc;
+  const I = UI.ICONS;
 
-function introHtml(convo) {
-  if (convo.type === 'channel') {
-    return '<div class="channel-intro">' +
-      '<div class="intro-badge">#</div>' +
-      '<h1>Добро пожаловать в #' + esc(convo.channel.name) + '</h1>' +
-      '<p>Это начало канала. Будьте вежливы и пишите по делу.</p>' +
-      '</div>';
-  }
-  const peer = convo.peer;
-  return '<div class="channel-intro dm-intro">' +
-    avatarHtml(peer, 72, false) +
-    '<h1>' + esc(peer.displayName) + '</h1>' +
-    '<p>Личные сообщения. Только вы и ' + esc(peer.displayName) + '.</p>' +
-    '</div>';
-}
+  const MAX_FILE = 1.2 * 1024 * 1024;
+  const CHUNK = 16000;
+  const MAX_VOICE = 120;
 
-function messagesHtml() {
-  const convo = getActive();
-  if (!convo) return '';
+  const transfers = new Map();
+  const attachments = new Map();
+  const audioCache = new Map();
+  let recorder = null;
+  let recordTimer = null;
+  let recordStart = 0;
+  let recordChunks = [];
+  let recordStream = null;
+  let discardRecord = false;
+  let currentlyPlaying = null;
 
-  let html = introHtml(convo);
+  function friend() { return UI.activeFriend(); }
 
-  if (!state.messages.length) {
-    return html + '<div class="no-messages">Пока ни одного сообщения. Напишите первым.</div>';
+  function links(text) {
+    return esc(text).replace(/(https?:\/\/[^\s<]+)/g, (url) => {
+      const clean = url.replace(/[.,;:!?)]+$/, '');
+      const tail = url.slice(clean.length);
+      return '<a href="' + clean + '" target="_blank" rel="noopener noreferrer">' + clean + '</a>' + tail;
+    });
   }
 
-  let prev = null;
-  for (const m of state.messages) {
-    const date = new Date(m.createdAt);
-    if (!prev || !sameDay(new Date(prev.createdAt), date)) {
-      html += '<div class="date-divider"><span>' + esc(fmtDate(m.createdAt)) + '</span></div>';
-      prev = null;
+  function tick(status) {
+    if (status === 'sending') return '<span class="nb-tick sending" title="Отправляется">' + I.clock + '</span>';
+    if (status === 'sent') return '<span class="nb-tick" title="Отправлено">' + I.check + '</span>';
+    if (status === 'delivered') return '<span class="nb-tick" title="Доставлено">' + I.checkDouble + '</span>';
+    if (status === 'read') return '<span class="nb-tick read" title="Прочитано">' + I.checkDouble + '</span>';
+    if (status === 'failed') return '<span class="nb-msg-failed" data-action="retry-message" title="Повторить">Не отправлено</span>';
+    return '';
+  }
+
+  function bubble(m, f) {
+    if (m.kind === 'image') {
+      return '<div class="nb-bubble media"><img class="nb-image" data-att="' + esc(m.attachmentId || m.id) + '" data-action="open-image" data-id="' + esc(m.attachmentId || m.id) + '" alt="Изображение"></div>';
     }
-    const grouped = !!prev &&
-      prev.userId === m.userId &&
-      date - new Date(prev.createdAt) < 5 * 60000 &&
-      !m.attachment &&
-      !prev.attachment;
-    html += messageHtml(m, grouped);
-    prev = m;
+    if (m.kind === 'file') {
+      const meta = m.meta || {};
+      return '<div class="nb-bubble media"><div class="nb-file">' +
+        '<span class="nb-file-icon">' + I.file + '</span>' +
+        '<span class="nb-file-meta"><b>' + esc(meta.name || 'Файл') + '</b><small>' + esc(UI.formatBytes(meta.size)) + '</small></span>' +
+        '<button class="nb-file-dl" data-action="download-file" data-id="' + esc(m.attachmentId || m.id) + '" title="Скачать">' + I.download + '</button>' +
+      '</div></div>';
+    }
+    if (m.kind === 'voice') {
+      const meta = m.meta || {};
+      const bars = Array.from({ length: 18 }, (_, i) => {
+        const h = 6 + ((i * 37) % 17);
+        return '<i style="height:' + h + 'px"></i>';
+      }).join('');
+      return '<div class="nb-bubble media"><div class="nb-voice">' +
+        '<button class="nb-voice-play" data-action="play-voice" data-id="' + esc(m.attachmentId || m.id) + '" title="Воспроизвести">' + I.play + '</button>' +
+        '<span class="nb-voice-bars">' + bars + '</span>' +
+        '<span class="nb-voice-time" data-voice-time="' + esc(m.attachmentId || m.id) + '">' + esc(UI.formatDuration(meta.duration)) + '</span>' +
+      '</div></div>';
+    }
+    if (m.kind === 'call') {
+      return '<div class="nb-bubble"><span style="opacity:.8">' + I.phone + '</span> ' + esc(m.text || 'Звонок') + '</div>';
+    }
+    return '<div class="nb-bubble">' + links(m.text || '') + '</div>';
   }
 
-  return html;
-}
+  function renderMessages() {
+    const list = UI.$('#messages');
+    const f = friend();
+    if (!list || !f) return;
+    const messages = Store.messages(f.id);
+    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 160;
+    let html = '';
+    let lastDay = '';
+    let prev = null;
 
-function messageHtml(m, grouped) {
-  const author = m.author || userById(m.userId) || {
-    displayName: 'Неизвестный', username: 'unknown', avatarColor: '#7c86f5'
-  };
-  const mine = m.userId === state.me.id;
-  const jumbo = !m.attachment && isEmojiOnly(m.content) ? ' jumbo' : '';
-
-  let attach = '';
-  if (m.attachment) attach = attachmentHtml(m.attachment);
-
-  let reactions = '';
-  const entries = Object.entries(m.reactions || {});
-  if (entries.length) {
-    reactions = '<div class="reactions">' + entries.map(([emoji, ids]) => {
-      const list = Array.isArray(ids) ? ids : [];
-      const isMine = list.includes(state.me.id);
-      const title = list.map((id) => (userById(id) || {}).displayName || '?').join(', ');
-      return '<button class="reaction' + (isMine ? ' me' : '') + '" data-action="react-toggle" data-emoji="' + esc(emoji) + '" title="' + esc(title) + '">' +
-        '<span>' + esc(emoji) + '</span><span class="reaction-count">' + list.length + '</span></button>';
-    }).join('') + '</div>';
-  }
-
-  const quick = '<div class="quick-react">' +
-    QUICK_REACTIONS.map((e) => '<button data-action="react-toggle" data-emoji="' + e + '" title="Реакция ' + e + '">' + e + '</button>').join('') +
-    '</div>';
-
-  const edited = m.editedAt ? '<span class="edited-flag">(изменено)</span>' : '';
-
-  return '<div class="msg' + (grouped ? ' grouped' : '') + '" data-msg="' + m.id + '">' +
-    (grouped ? '<span class="group-time">' + esc(fmtTime(m.createdAt)) + '</span>' : '') +
-    (grouped ? '' : '<div class="msg-avatar">' + avatarHtml(author, 40, false) + '</div>') +
-    '<div class="msg-main">' +
-      (grouped ? '' :
-        '<div class="msg-head"><span class="msg-author">' +
-          esc(author.displayName) + '</span>' +
-          '<span class="msg-time">' + esc(fmtTime(m.createdAt)) + '</span>' +
-        '</div>') +
-      (m.content ? '<div class="msg-text' + jumbo + '">' + formatMessage(m.content) + edited + '</div>' : edited) +
-      attach + reactions +
-    '</div>' +
-    '<div class="msg-tools">' +
-      '<button class="tool-btn" data-action="react-open" title="Добавить реакцию">' + ICONS.smile + '</button>' +
-      (mine ? '<button class="tool-btn" data-action="edit" title="Редактировать">' + ICONS.edit + '</button>' +
-        '<button class="tool-btn danger" data-action="delete" title="Удалить">' + ICONS.trash + '</button>' : '') +
-    '</div>' +
-    quick +
-    '</div>';
-}
-
-function fmtClock(seconds) {
-  const total = Math.max(0, Math.round(Number(seconds) || 0));
-  return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
-}
-
-function voiceHtml(a) {
-  const src = assetUrl(a.url);
-  const duration = Number(a.duration) || 0;
-  const bars = Array.from({ length: 24 }, (_, i) =>
-    '<i style="--h:' + (24 + ((i * 37 + 11) % 62)) + '%"></i>').join('');
-  return '<div class="voice-msg" data-voice data-duration="' + duration + '">' +
-    '<button class="voice-play" data-action="voice-toggle" title="Воспроизвести">' + ICONS.play + '</button>' +
-    '<span class="voice-wave">' + bars + '</span>' +
-    '<span class="voice-time" data-voice-time>' + fmtClock(duration) + '</span>' +
-    '<audio preload="metadata" src="' + esc(src) + '"></audio>' +
-    '</div>';
-}
-
-function attachmentHtml(a) {
-  const src = assetUrl(a.url);
-  if (a.kind === 'voice') return voiceHtml(a);
-  if (String(a.type || '').startsWith('image/')) {
-    return '<a class="attach-img" href="' + esc(src) + '" target="_blank" rel="noreferrer">' +
-      '<img src="' + esc(src) + '" alt="' + esc(a.name) + '" loading="lazy"></a>';
-  }
-  return '<a class="attach-file" href="' + esc(src) + '" target="_blank" rel="noreferrer" download="' + esc(a.name) + '">' +
-    '<span class="attach-ico">' + ICONS.file + '</span>' +
-    '<span class="attach-meta"><span class="attach-name">' + esc(a.name) + '</span>' +
-    '<span class="attach-size">' + esc(fmtSize(a.size)) + '</span></span></a>';
-}
-
-function renderMessages(forceBottom) {
-  const el = document.getElementById('messages');
-  if (!el) return;
-  const stick = forceBottom || (el.scrollHeight - el.scrollTop - el.clientHeight < 160);
-  el.innerHTML = messagesHtml();
-  if (stick) el.scrollTop = el.scrollHeight;
-}
-
-function upsertMessage(message, forceBottom) {
-  if (!message || message.channelId !== state.view.id) return;
-  const idx = state.messages.findIndex((m) => m.id === message.id);
-  if (idx === -1) state.messages.push(message);
-  else state.messages[idx] = message;
-  state.messages.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
-  renderMessages(forceBottom);
-}
-
-function removeMessage(id) {
-  const idx = state.messages.findIndex((m) => m.id === id);
-  if (idx === -1) return;
-  state.messages.splice(idx, 1);
-  renderMessages();
-}
-
-/* ── Обработчики основной области ────────────────────────────── */
-
-function bindMain() {
-  els.main.addEventListener('click', onMainClick);
-  els.main.addEventListener('input', onMainInput);
-  els.main.addEventListener('keydown', onMainKeydown);
-  els.main.addEventListener('paste', onMainPaste);
-  els.main.addEventListener('change', onMainChange);
-
-  for (const type of ['play', 'pause', 'timeupdate', 'ended']) {
-    els.main.addEventListener(type, onVoiceMediaEvent, true);
-  }
-
-  els.main.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
-    showDropHint(true);
-  });
-  els.main.addEventListener('dragleave', (e) => {
-    if (e.target === els.main) showDropHint(false);
-  });
-  els.main.addEventListener('drop', (e) => {
-    if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
-    e.preventDefault();
-    showDropHint(false);
-    if (!getActive()) {
-      toast('Сначала откройте канал или диалог', 'error');
+    if (!messages.length) {
+      list.innerHTML = '<div class="nb-chat-empty">' + UI.avatarHtml(f, 62, !!f.online) +
+        '<b>' + esc(f.name) + '</b><p>Начните личную переписку. Сообщения шифруются на этом устройстве и расшифровываются только у вас и у ' + esc(f.name) + '.</p></div>';
+      renderTyping(f);
       return;
     }
-    uploadFile(e.dataTransfer.files[0]);
-  });
-  document.addEventListener('dragover', (e) => {
-    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
-  });
-  document.addEventListener('drop', (e) => {
-    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) e.preventDefault();
-  });
+
+    messages.forEach((m) => {
+      const day = new Date(m.at || Date.now()).toDateString();
+      if (day !== lastDay) {
+        html += '<div class="nb-day">' + esc(UI.dayLabel(m.at)) + '</div>';
+        lastDay = day;
+        prev = null;
+      }
+      const out = m.dir === 'out';
+      const grouped = prev && prev.dir === m.dir && (m.at - prev.at < 5 * 60 * 1000);
+      html += '<div class="nb-msg ' + (out ? 'out' : 'in') + (grouped ? ' grouped' : '') + '" data-mid="' + esc(m.id) + '">' +
+        '<div class="nb-msg-avatar">' + UI.avatarHtml(out ? (Store.profile || { name: 'Я' }) : f, 30, null) + '</div>' +
+        '<div class="nb-msg-body">' +
+          (!out && !grouped ? '<div class="nb-msg-author">' + esc(f.name) + '</div>' : '') +
+          bubble(m, f) +
+          '<div class="nb-msg-foot"><span>' + esc(UI.timeShort(m.at)) + '</span>' + (out ? tick(m.status) : '') + '</div>' +
+        '</div>' +
+      '</div>';
+      prev = m;
+    });
+
+    list.innerHTML = html;
+    hydrateImages(list);
+    renderTyping(f);
+    if (nearBottom) list.scrollTop = list.scrollHeight;
+  }
+
+  function hydrateImages(root) {
+    (root || document).querySelectorAll('img[data-att]').forEach((img) => {
+      if (img.dataset.loaded) return;
+      img.dataset.loaded = '1';
+      urlFor(img.dataset.att).then((url) => {
+        if (url) img.src = url;
+        else img.alt = 'Вложение недоступно';
+      }).catch(() => { img.alt = 'Вложение недоступно'; });
+    });
+  }
+
+  function renderTyping(f) {
+    const line = UI.$('#typing-line');
+    if (!line) return;
+    const until = UI.state.typing[f.id];
+    line.textContent = until && until > Date.now() ? f.name + ' печатает…' : '';
+  }
+
+  async function keyFor(f) {
+    return P.sharedKey(Store.identity, f.id, f.pub);
+  }
+
+  async function sendText() {
+    const f = friend();
+    const input = UI.$('#composer-input');
+    if (!f || !input) return;
+    const text = input.value.trim();
+    if (!text) return;
+    const at = Date.now();
+    const id = UI.uid('m_');
+    const message = {
+      id, from: Store.identity.id, at, kind: 'text', text,
+      status: stateOnline() ? 'sending' : 'sending', dir: 'out'
+    };
+    Store.addMessage(f.id, message);
+    input.value = '';
+    UI.state.drafts[f.id] = '';
+    UI.autoGrow(input);
+    UI.updateSendButton();
+    UI.renderSide();
+    renderMessages();
+    const list = UI.$('#messages');
+    if (list) list.scrollTop = list.scrollHeight;
+
+    try {
+      const key = await keyFor(f);
+      const sealed = await P.sealText(key, { text, at });
+      const envelope = { v: 1, id, from: Store.identity.id, at, kind: 'text', sealed };
+      await Net.sendMessage(f.id, envelope, { friendId: f.id, msgId: id });
+    } catch (err) {
+      console.error('[chat] отправка', err);
+      Store.updateMessage(f.id, id, { status: 'failed' });
+      renderMessages();
+      UI.toast('Не удалось отправить сообщение', 'error');
+    }
+  }
+
+  function stateOnline() {
+    return global.NebulaNet && global.NebulaNet.connected;
+  }
+
+  async function compressImage(file) {
+    if (!/^image\//.test(file.type)) return file;
+    if (file.size < 220 * 1024) return file;
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onerror = () => resolve(file);
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => resolve(file);
+        img.onload = () => {
+          try {
+            const max = 1600;
+            const scale = Math.min(1, max / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob((blob) => resolve(blob && blob.size < file.size ? blob : file), 'image/jpeg', 0.82);
+          } catch (e) { resolve(file); }
+        };
+        img.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function sendFiles(files) {
+    const f = friend();
+    if (!f || !files || !files.length) return;
+    for (const original of files.slice(0, 6)) {
+      let file = original;
+      if (/^image\//.test(file.type)) {
+        try { file = await compressImage(file); } catch (e) { file = original; }
+      }
+      if (file.size > MAX_FILE) {
+        UI.toast('Файл «' + original.name + '» больше 2 МБ', 'error');
+        continue;
+      }
+      const kind = /^image\//.test(file.type) ? 'image' : 'file';
+      await sendBlob(file, kind, { name: original.name || file.name || 'файл' });
+    }
+  }
+
+  async function sendBlob(blob, kind, extraMeta) {
+    const f = friend();
+    if (!f) return;
+    const mid = UI.uid('a_');
+    const at = Date.now();
+    const meta = {
+      name: (extraMeta && extraMeta.name) || (kind === 'voice' ? 'Голосовое сообщение' : 'Файл'),
+      size: blob.size,
+      mime: blob.type || 'application/octet-stream',
+      duration: (extraMeta && extraMeta.duration) || 0
+    };
+    const message = {
+      id: mid, from: Store.identity.id, at, kind, text: '', meta,
+      attachmentId: mid, status: 'sending', dir: 'out'
+    };
+    Store.addMessage(f.id, message);
+    await Store.putAttachment(mid, blob);
+    attachments.delete(mid);
+    UI.renderSide();
+    renderMessages();
+    const list = UI.$('#messages');
+    if (list) list.scrollTop = list.scrollHeight;
+
+    if (!Net.connected) {
+      Store.updateMessage(f.id, mid, { status: 'failed' });
+      renderMessages();
+      UI.toast('Нет связи с relay. Вложение останется в чате — отправьте его, когда появится сеть.', 'error');
+      return;
+    }
+
+    try {
+      const key = await keyFor(f);
+      const buffer = await blob.arrayBuffer();
+      const sealed = await P.sealBody(key, buffer);
+      const sealedMeta = await P.sealMeta(key, meta);
+      const total = Math.max(1, Math.ceil(sealed.ct.length / CHUNK));
+      for (let index = 0; index < total; index += 1) {
+        const envelope = {
+          v: 1,
+          id: mid + '.' + index,
+          mid,
+          from: Store.identity.id,
+          at,
+          kind: 'file',
+          type: kind,
+          index,
+          total,
+          iv: sealed.iv,
+          part: sealed.ct.slice(index * CHUNK, (index + 1) * CHUNK),
+          meta: sealedMeta
+        };
+        await Net.sendMessage(f.id, envelope, { friendId: f.id, msgId: mid });
+      }
+    } catch (err) {
+      console.error('[chat] вложение', err);
+      Store.updateMessage(f.id, mid, { status: 'failed' });
+      renderMessages();
+      UI.toast('Не удалось отправить вложение', 'error');
+    }
+  }
+
+  async function receiveChunk(env) {
+    const f = Store.getFriend(env.from);
+    if (!f || !f.pub) return null;
+    let transfer = transfers.get(env.mid);
+    if (!transfer) {
+      transfer = { parts: [], total: Number(env.total) || 0, metaSealed: env.meta, at: env.at, type: env.type, iv: env.iv };
+      transfers.set(env.mid, transfer);
+    }
+    transfer.parts[Number(env.index) || 0] = env.part;
+    if (!transfer.metaSealed && env.meta) transfer.metaSealed = env.meta;
+    if (!transfer.iv && env.iv) transfer.iv = env.iv;
+    let received = 0;
+    for (let i = 0; i < transfer.total; i += 1) if (typeof transfer.parts[i] === 'string') received += 1;
+    if (received < transfer.total) return null;
+
+    const ct = transfer.parts.join('');
+    transfers.delete(env.mid);
+    try {
+      const key = await keyFor(f);
+      const plain = await P.openBody(key, { iv: transfer.iv, ct });
+      const meta = transfer.metaSealed ? await P.openMeta(key, transfer.metaSealed) : {};
+      const blob = new Blob([plain], { type: meta.mime || 'application/octet-stream' });
+      await Store.putAttachment(env.mid, blob);
+      attachments.delete(env.mid);
+      return { mid: env.mid, meta, at: transfer.at, type: transfer.type || 'file' };
+    } catch (err) {
+      console.warn('[chat] не удалось расшифровать вложение', err && err.message);
+      return null;
+    }
+  }
+
+  async function urlFor(id) {
+    if (!id) return '';
+    if (attachments.has(id)) return attachments.get(id);
+    const blob = await Store.getAttachment(id);
+    if (!blob) return '';
+    const url = URL.createObjectURL(blob);
+    attachments.set(id, url);
+    return url;
+  }
+
+  function openImage(id) {
+    UI.state.modal = { type: 'image', id };
+    global.NebulaViews.renderModal();
+    setTimeout(() => global.NebulaViews.renderModal(), 0);
+  }
+
+  async function download(id) {
+    const blob = await Store.getAttachment(id);
+    if (!blob) { UI.toast('Вложение не найдено', 'error'); return; }
+    const message = findAttachmentMessage(id);
+    const name = (message && message.meta && message.meta.name) || 'nebula-file';
+    if (global.NebulaAndroid && typeof global.NebulaAndroid.saveBase64 === 'function') {
+      try {
+        const buffer = await blob.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 8192) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+        }
+        global.NebulaAndroid.saveBase64(global.btoa(binary), name, blob.type || 'application/octet-stream');
+        UI.toast('Файл сохранён в Загрузки', 'success');
+        return;
+      } catch (e) { /* fallback */ }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  function findAttachmentMessage(id) {
+    for (const friendId of Object.keys(Store.chats)) {
+      const found = Store.chats[friendId].find((m) => (m.attachmentId || m.id) === id);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  async function retry(id) {
+    const f = friend();
+    if (!f) return;
+    const message = Store.messages(f.id).find((m) => m.id === id);
+    if (!message) return;
+    if (!Net.connected) { UI.toast('Нет связи с relay', 'error'); return; }
+    Store.updateMessage(f.id, id, { status: 'sending' });
+    renderMessages();
+    try {
+      const key = await keyFor(f);
+      if (message.kind === 'text') {
+        const sealed = await P.sealText(key, { text: message.text, at: message.at });
+        await Net.sendMessage(f.id, { v: 1, id, from: Store.identity.id, at: message.at, kind: 'text', sealed }, { friendId: f.id, msgId: id });
+      } else {
+        const blob = await Store.getAttachment(message.attachmentId || id);
+        if (!blob) throw new Error('нет файла');
+        const sealed = await P.sealBody(key, await blob.arrayBuffer());
+        const sealedMeta = await P.sealMeta(key, message.meta || {});
+        const total = Math.max(1, Math.ceil(sealed.ct.length / CHUNK));
+        for (let index = 0; index < total; index += 1) {
+          await Net.sendMessage(f.id, {
+            v: 1, id: id + '.' + index, mid: id, from: Store.identity.id, at: message.at,
+            kind: 'file', type: message.kind, index, total, iv: sealed.iv,
+            part: sealed.ct.slice(index * CHUNK, (index + 1) * CHUNK), meta: sealedMeta
+          }, { friendId: f.id, msgId: id });
+        }
+      }
+    } catch (err) {
+      Store.updateMessage(f.id, id, { status: 'failed' });
+      renderMessages();
+      UI.toast('Повторить не удалось', 'error');
+    }
+  }
+
+  /* ── Голосовые ─────────────────────────────────────────────── */
+
+  async function toggleRecord() {
+    if (recorder && recorder.state === 'recording') { stopRecord(false); return; }
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function' || typeof MediaRecorder === 'undefined') {
+      UI.toast('Запись голоса недоступна на этом устройстве', 'error');
+      return;
+    }
+    try {
+      recordStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (err) {
+      UI.toast(mediaError(err), 'error');
+      return;
+    }
+    recordChunks = [];
+    discardRecord = false;
+    let mime = '';
+    ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'].some((type) => {
+      if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(type)) { mime = type; return true; }
+      return false;
+    });
+    try {
+      recorder = mime ? new MediaRecorder(recordStream, { mimeType: mime }) : new MediaRecorder(recordStream);
+    } catch (e) {
+      stopStream();
+      UI.toast('Не удалось начать запись', 'error');
+      return;
+    }
+    recorder.ondataavailable = (e) => { if (e.data && e.data.size) recordChunks.push(e.data); };
+    recorder.onstop = () => {
+      const duration = (Date.now() - recordStart) / 1000;
+      const blob = new Blob(recordChunks, { type: recorder.mimeType || 'audio/webm' });
+      stopStream();
+      hideRecordBar();
+      const btn = UI.$('#record-btn');
+      if (btn) { btn.classList.remove('recording'); btn.innerHTML = I.mic; }
+      if (!discardRecord && blob.size && duration > 0.6) {
+        sendBlob(blob, 'voice', { name: 'Голосовое сообщение', duration: Math.round(duration) });
+      } else if (!discardRecord) {
+        UI.toast('Слишком короткая запись', 'info');
+      }
+      recorder = null;
+      recordChunks = [];
+    };
+    recorder.start(250);
+    recordStart = Date.now();
+    discardRecord = false;
+    const bar = UI.$('#record-bar');
+    if (bar) bar.classList.add('show');
+    const btn = UI.$('#record-btn');
+    if (btn) { btn.classList.add('recording'); btn.innerHTML = I.close; }
+    const time = UI.$('#record-time');
+    clearInterval(recordTimer);
+    recordTimer = setInterval(() => {
+      const elapsed = Math.min(MAX_VOICE, (Date.now() - recordStart) / 1000);
+      if (time) time.textContent = UI.formatDuration(elapsed);
+      if (elapsed >= MAX_VOICE) stopRecord(false);
+    }, 250);
+  }
+
+  function stopRecord(discard) {
+    discardRecord = !!discard;
+    if (recorder && recorder.state !== 'inactive') {
+      try { recorder.stop(); } catch (e) { /* ignore */ }
+    } else {
+      stopStream();
+      hideRecordBar();
+    }
+    clearInterval(recordTimer);
+    recordTimer = null;
+  }
+
+  function cancelRecord() { stopRecord(true); }
+
+  function stopStream() {
+    if (recordStream) {
+      try { recordStream.getTracks().forEach((t) => t.stop()); } catch (e) { /* ignore */ }
+      recordStream = null;
+    }
+  }
+
+  function hideRecordBar() {
+    const bar = UI.$('#record-bar');
+    if (bar) bar.classList.remove('show');
+    const time = UI.$('#record-time');
+    if (time) time.textContent = '0:00';
+  }
+
+  function mediaError(err) {
+    const name = err && err.name;
+    if (name === 'NotAllowedError' || name === 'SecurityError') return 'Нет доступа к микрофону. Разрешите его в настройках.';
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'Микрофон не найден.';
+    if (name === 'NotReadableError') return 'Микрофон занят другим приложением.';
+    return 'Не удалось включить микрофон: ' + (err && err.message ? err.message : 'ошибка');
+  }
+
+  async function playVoice(id, button) {
+    if (currentlyPlaying && currentlyPlaying.id === id) {
+      if (currentlyPlaying.audio.paused) {
+        await currentlyPlaying.audio.play().catch(() => {});
+        button.innerHTML = I.pause;
+      } else {
+        currentlyPlaying.audio.pause();
+        button.innerHTML = I.play;
+      }
+      return;
+    }
+    stopVoice();
+    const blob = await Store.getAttachment(id);
+    if (!blob) { UI.toast('Голосовое не найдено', 'error'); return; }
+    const audio = new Audio(URL.createObjectURL(blob));
+    currentlyPlaying = { id, audio, button, url: audio.src };
+    button.innerHTML = I.pause;
+    const timeEl = UI.$('[data-voice-time="' + id + '"]');
+    const original = timeEl ? timeEl.textContent : '';
+    audio.ontimeupdate = () => {
+      if (!timeEl) return;
+      const left = Math.max(0, (audio.duration || 0) - audio.currentTime);
+      timeEl.textContent = UI.formatDuration(left || 0);
+    };
+    audio.onended = () => {
+      if (timeEl) timeEl.textContent = original;
+      button.innerHTML = I.play;
+      stopVoice();
+    };
+    audio.onerror = () => { button.innerHTML = I.play; stopVoice(); };
+    audio.play().catch(() => { button.innerHTML = I.play; stopVoice(); });
+    audioCache.set(id, audio);
+  }
+
+  function stopVoice() {
+    if (currentlyPlaying) {
+      try { currentlyPlaying.audio.pause(); } catch (e) { /* ignore */ }
+      try { URL.revokeObjectURL(currentlyPlaying.url); } catch (e) { /* ignore */ }
+      if (currentlyPlaying.button) currentlyPlaying.button.innerHTML = I.play;
+      currentlyPlaying = null;
+    }
+  }
+
+  /* ── События ───────────────────────────────────────────────── */
 
   document.addEventListener('click', (e) => {
-    const pop = document.getElementById('emoji-pop');
-    if (!pop || pop.hidden) return;
-    if (e.target.closest('#emoji-pop') || e.target.closest('[data-action="emoji"]')) return;
-    pop.hidden = true;
-  });
-}
-
-function showDropHint(show) {
-  let el = document.getElementById('drop-hint');
-  if (!show) {
-    if (el) el.hidden = true;
-    return;
-  }
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'drop-hint';
-    el.className = 'drop-hint';
-    el.innerHTML = '<div class="drop-card"><span class="drop-ico">' + ICONS.attach + '</span>' +
-      '<b>Отпустите файл</b><span>Он прикрепится к сообщению</span></div>';
-    document.body.appendChild(el);
-  }
-  el.hidden = false;
-}
-
-async function onMainClick(e) {
-  const callBtn = e.target.closest('[data-action="call-start"]');
-  if (callBtn && els.main.contains(callBtn)) {
-    startCall(callBtn.dataset.user);
-    return;
-  }
-
-  const userBtn = e.target.closest('[data-user]');
-  if (userBtn && els.main.contains(userBtn)) {
-    openDM(userBtn.dataset.user);
-    return;
-  }
-
-  const btn = e.target.closest('[data-action]');
-  if (!btn) return;
-
-  const action = btn.dataset.action;
-
-  if (action === 'toggle-nav') {
-    document.body.classList.toggle('nav-open');
-    return;
-  }
-
-  if (action === 'start-dm') {
-    openDM(btn.dataset.user);
-    return;
-  }
-
-  if (action === 'copy-invite') {
-    copyText(inviteText());
-    return;
-  }
-
-  if (action === 'create-server') {
-    openCreateServer();
-    return;
-  }
-
-  if (action === 'join-code') {
-    openJoinServer();
-    return;
-  }
-
-  if (action === 'join-guild') {
-    joinOpenGuild(btn.dataset.guild);
-    return;
-  }
-
-  if (action === 'voice') {
-    startVoiceRecording();
-    return;
-  }
-
-  if (action === 'voice-cancel') {
-    finishVoiceRecording(false);
-    return;
-  }
-
-  if (action === 'voice-send') {
-    finishVoiceRecording(true);
-    return;
-  }
-
-  if (action === 'voice-toggle') {
-    toggleVoice(btn);
-    return;
-  }
-
-  if (action === 'members') {
-    state.showMembers = !state.showMembers;
-    const wrap = els.main.querySelector('.chat-wrap');
-    if (wrap) wrap.classList.toggle('hide-members', !state.showMembers);
-    btn.classList.toggle('active', state.showMembers);
-    return;
-  }
-
-  if (action === 'attach') {
-    const fileInput = document.getElementById('file-input');
-    if (fileInput) fileInput.click();
-    return;
-  }
-
-  if (action === 'emoji') {
-    const pop = document.getElementById('emoji-pop');
-    if (pop) pop.hidden = !pop.hidden;
-    return;
-  }
-
-  if (action === 'insert-emoji') {
-    insertEmoji(btn.dataset.emoji);
-    return;
-  }
-
-  if (action === 'send') {
-    submitMessage();
-    return;
-  }
-
-  if (action === 'remove-attach') {
-    state.pendingAttachment = null;
-    renderAttachPreview();
-    return;
-  }
-
-  const msgEl = btn.closest('.msg');
-  if (!msgEl) return;
-  const msg = state.messages.find((m) => m.id === msgEl.dataset.msg);
-  if (!msg) return;
-
-  if (action === 'react-open') {
-    msgEl.querySelector('.quick-react')?.classList.toggle('open');
-    return;
-  }
-
-  if (action === 'react-toggle') {
-    await toggleReaction(msg, btn.dataset.emoji);
-    return;
-  }
-
-  if (action === 'edit') {
-    startEdit(msg, msgEl);
-    return;
-  }
-
-  if (action === 'delete') {
-    if (!window.confirm('Удалить это сообщение?')) return;
-    try {
-      await api('/messages/' + msg.id, { method: 'DELETE' });
-      removeMessage(msg.id);
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-    return;
-  }
-
-  if (action === 'edit-cancel') {
-    renderMessages();
-    return;
-  }
-
-  if (action === 'edit-save') {
-    const box = msgEl.querySelector('.edit-input');
-    if (!box) return;
-    const text = box.value.trim();
-    if (!text) return toast('Сообщение не может быть пустым', 'error');
-    try {
-      const res = await api('/messages/' + msg.id, { method: 'PATCH', body: { content: text } });
-      const idx = state.messages.findIndex((m) => m.id === msg.id);
-      if (idx !== -1) state.messages[idx] = res.message;
-      renderMessages();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  }
-}
-
-function onMainInput(e) {
-  if (e.target.id !== 'msg-input') return;
-  state.drafts[state.view.id] = e.target.value;
-  autoGrow(e.target);
-  sendTyping();
-}
-
-function onMainKeydown(e) {
-  if (e.target.id === 'msg-input') {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const action = el.dataset.action;
+    if (action === 'play-voice') {
       e.preventDefault();
-      submitMessage();
+      playVoice(el.dataset.id, el);
+    } else if (action === 'open-image') {
+      openImage(el.dataset.id);
+    } else if (action === 'download-file') {
+      download(el.dataset.id);
+    } else if (action === 'retry-message') {
+      const box = el.closest('.nb-msg');
+      retry(box ? box.dataset.mid : '');
     }
-    return;
-  }
-  if (e.target.classList.contains('edit-input')) {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      const msgEl = e.target.closest('.msg');
-      msgEl?.querySelector('[data-action="edit-save"]')?.click();
-    } else if (e.key === 'Escape') {
-      renderMessages();
-    }
-  }
-}
-
-function onMainPaste(e) {
-  if (e.target.id !== 'msg-input') return;
-  const items = e.clipboardData && e.clipboardData.files;
-  if (!items || !items.length) return;
-  const file = Array.from(items).find((f) => f.type.startsWith('image/'));
-  if (!file) return;
-  e.preventDefault();
-  uploadFile(file);
-}
-
-function onMainChange(e) {
-  if (e.target.id !== 'file-input') return;
-  const file = e.target.files && e.target.files[0];
-  e.target.value = '';
-  if (file) uploadFile(file);
-}
-
-/* ── Действия с сообщениями ──────────────────────────────────── */
-
-async function toggleReaction(message, emoji) {
-  if (!emoji) return;
-  try {
-    const res = await api('/messages/' + message.id + '/reactions', {
-      method: 'POST',
-      body: { emoji }
-    });
-    message.reactions = res.reactions;
-    renderMessages();
-  } catch (err) {
-    toast(err.message, 'error');
-  }
-}
-
-function startEdit(msg, msgEl) {
-  let target = msgEl.querySelector('.msg-text');
-  const wrap = document.createElement('div');
-  wrap.className = 'edit-wrap';
-  wrap.innerHTML = '<textarea class="edit-input" maxlength="4000"></textarea>' +
-    '<div class="edit-actions">' +
-      '<button class="btn small primary" data-action="edit-save">Сохранить</button>' +
-      '<button class="btn small ghost" data-action="edit-cancel">Отмена</button>' +
-    '</div>';
-  const box = wrap.querySelector('.edit-input');
-  box.value = msg.content;
-
-  if (target) target.replaceWith(wrap);
-  else msgEl.querySelector('.msg-main').appendChild(wrap);
-
-  box.focus();
-  box.selectionStart = box.selectionEnd = box.value.length;
-  autoGrow(box);
-}
-
-/* ── Композер ────────────────────────────────────────────────── */
-
-function autoGrow(el) {
-  el.style.height = 'auto';
-  el.style.height = Math.min(el.scrollHeight, 168) + 'px';
-}
-
-function insertEmoji(emoji) {
-  const input = document.getElementById('msg-input');
-  if (!input) return;
-  const start = input.selectionStart == null ? input.value.length : input.selectionStart;
-  const end = input.selectionEnd == null ? input.value.length : input.selectionEnd;
-  input.value = input.value.slice(0, start) + emoji + input.value.slice(end);
-  input.selectionStart = input.selectionEnd = start + emoji.length;
-  state.drafts[state.view.id] = input.value;
-  autoGrow(input);
-  input.focus();
-  const pop = document.getElementById('emoji-pop');
-  if (pop) pop.hidden = true;
-}
-
-async function submitMessage() {
-  const convo = getActive();
-  if (!convo) return;
-  const input = document.getElementById('msg-input');
-  if (!input) return;
-
-  const content = input.value.trim();
-  const attachment = state.pendingAttachment;
-  if (!content && !attachment) return;
-
-  input.value = '';
-  autoGrow(input);
-  delete state.drafts[convo.id];
-  state.pendingAttachment = null;
-  renderAttachPreview();
-
-  try {
-    const res = await api('/conversations/' + convo.id + '/messages', {
-      method: 'POST',
-      body: { content, attachment }
-    });
-    upsertMessage(res.message, true);
-  } catch (err) {
-    toast(err.message, 'error');
-    input.value = content;
-    state.pendingAttachment = attachment;
-    state.drafts[convo.id] = content;
-    renderAttachPreview();
-    autoGrow(input);
-  }
-}
-
-async function uploadFile(file, meta) {
-  if (!file) return;
-  if (file.size > 25 * 1024 * 1024) {
-    toast('Файл больше 25 МБ', 'error');
-    return;
-  }
-  const fd = new FormData();
-  fd.append('file', file);
-  toast('Загружаем «' + file.name + '»…');
-  try {
-    const res = await api('/upload', { method: 'POST', body: fd });
-    const attachment = res.attachment;
-    if (meta && meta.kind) {
-      attachment.kind = meta.kind;
-      if (meta.duration !== undefined) attachment.duration = meta.duration;
-    }
-    state.pendingAttachment = attachment;
-    renderAttachPreview();
-  } catch (err) {
-    toast(err.message, 'error');
-  }
-}
-
-/* ── Голосовые сообщения ─────────────────────────────────────── */
-
-function setRecordingUi(on) {
-  const composer = document.querySelector('.composer');
-  const recorder = document.getElementById('recorder');
-  if (composer) composer.hidden = on;
-  if (recorder) recorder.hidden = !on;
-}
-
-async function startVoiceRecording() {
-  if (state.recording) return;
-  if (!getActive()) return toast('Сначала откройте канал или диалог', 'error');
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-    return toast('Запись голоса недоступна на этом устройстве', 'error');
-  }
-  let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-    });
-  } catch (err) {
-    toast('Нет доступа к микрофону. Разрешите доступ в настройках Windows.', 'error');
-    return;
-  }
-
-  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
-  const mime = candidates.find((type) => {
-    try { return MediaRecorder.isTypeSupported(type); } catch (e) { return false; }
-  }) || '';
-  let recorder;
-  try {
-    recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-  } catch (err) {
-    stream.getTracks().forEach((track) => track.stop());
-    return toast('Не удалось начать запись', 'error');
-  }
-
-  const rec = {
-    recorder,
-    stream,
-    chunks: [],
-    startedAt: Date.now(),
-    timer: null,
-    cancelled: false,
-    send: false
-  };
-  state.recording = rec;
-
-  recorder.ondataavailable = (e) => {
-    if (e.data && e.data.size) rec.chunks.push(e.data);
-  };
-  recorder.onstop = () => {
-    clearInterval(rec.timer);
-    stream.getTracks().forEach((track) => track.stop());
-    if (state.recording === rec) state.recording = null;
-    setRecordingUi(false);
-    if (rec.cancelled || !rec.send) return;
-    const duration = Math.min(600, Math.max(1, Math.round((Date.now() - rec.startedAt) / 1000)));
-    const type = recorder.mimeType || mime || 'audio/webm';
-    const blob = new Blob(rec.chunks, { type });
-    if (!blob.size) return toast('Запись пустая — попробуйте ещё раз', 'error');
-    sendVoiceBlob(blob, duration);
-  };
-
-  recorder.start();
-  setRecordingUi(true);
-  const tick = () => {
-    if (!state.recording) return;
-    const elapsed = (Date.now() - rec.startedAt) / 1000;
-    const el = document.getElementById('rec-time');
-    if (el) el.textContent = fmtClock(elapsed);
-    const bar = document.getElementById('recorder');
-    if (bar) bar.classList.toggle('warn', elapsed >= 540);
-    if (elapsed >= 600) finishVoiceRecording(true);
-  };
-  tick();
-  rec.timer = setInterval(tick, 250);
-}
-
-function finishVoiceRecording(send) {
-  const rec = state.recording;
-  if (!rec) return;
-  rec.send = !!send;
-  rec.cancelled = !send;
-  try {
-    if (rec.recorder.state !== 'inactive') rec.recorder.stop();
-    else {
-      clearInterval(rec.timer);
-      rec.stream.getTracks().forEach((track) => track.stop());
-      state.recording = null;
-      setRecordingUi(false);
-    }
-  } catch (e) {
-    state.recording = null;
-    setRecordingUi(false);
-  }
-}
-
-async function sendVoiceBlob(blob, duration) {
-  const convo = getActive();
-  if (!convo) return toast('Диалог закрыт — голосовое не отправлено', 'error');
-  const mime = blob.type || 'audio/webm';
-  const ext = /mp4|m4a/i.test(mime) ? 'm4a' : /ogg/i.test(mime) ? 'ogg' : 'webm';
-  const file = new File([blob], 'voice-' + Date.now() + '.' + ext, { type: mime });
-  const fd = new FormData();
-  fd.append('file', file);
-  toast('Отправляем голосовое…');
-  let attachment;
-  try {
-    const up = await api('/upload', { method: 'POST', body: fd });
-    attachment = up.attachment;
-    attachment.kind = 'voice';
-    attachment.duration = duration;
-    const res = await api('/conversations/' + convo.id + '/messages', {
-      method: 'POST',
-      body: { content: '', attachment }
-    });
-    upsertMessage(res.message, true);
-  } catch (err) {
-    toast(err.message, 'error');
-    if (attachment) {
-      state.pendingAttachment = attachment;
-      renderAttachPreview();
-    }
-  }
-}
-
-function toggleVoice(btn) {
-  const box = btn.closest('.voice-msg');
-  if (!box) return;
-  const audio = box.querySelector('audio');
-  if (!audio) return;
-  if (!audio.paused) {
-    audio.pause();
-    return;
-  }
-  document.querySelectorAll('.voice-msg audio').forEach((other) => {
-    if (other !== audio) other.pause();
   });
-  const playing = audio.play();
-  if (playing && typeof playing.catch === 'function') {
-    playing.catch(() => toast('Не удалось воспроизвести запись', 'error'));
-  }
-}
 
-function paintVoiceProgress(box, ratio) {
-  const bars = box.querySelectorAll('.voice-wave i');
-  const count = bars.length || 1;
-  bars.forEach((bar, i) => {
-    bar.classList.toggle('played', i / count < ratio);
-  });
-}
-
-function onVoiceMediaEvent(e) {
-  const audio = e.target;
-  if (!audio || audio.tagName !== 'AUDIO') return;
-  const box = audio.closest('.voice-msg');
-  if (!box) return;
-  const btn = box.querySelector('.voice-play');
-  const time = box.querySelector('[data-voice-time]');
-  const stored = Number(box.dataset.duration) || 0;
-
-  if (e.type === 'play') {
-    box.classList.add('playing');
-    if (btn) btn.innerHTML = ICONS.pause;
-  } else if (e.type === 'pause') {
-    box.classList.remove('playing');
-    if (btn) btn.innerHTML = ICONS.play;
-  } else if (e.type === 'ended') {
-    box.classList.remove('playing');
-    if (btn) btn.innerHTML = ICONS.play;
-    if (time) time.textContent = fmtClock(stored);
-    paintVoiceProgress(box, 0);
-    audio.currentTime = 0;
-  } else if (e.type === 'timeupdate') {
-    const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : stored;
-    const ratio = total > 0 ? Math.min(1, audio.currentTime / total) : 0;
-    paintVoiceProgress(box, ratio);
-    if (time) time.textContent = fmtClock(audio.currentTime);
-  }
-}
-
-function renderAttachPreview() {
-  const el = document.getElementById('attach-preview');
-  if (!el) return;
-  const a = state.pendingAttachment;
-  if (!a) {
-    el.hidden = true;
-    el.innerHTML = '';
-    return;
-  }
-  el.hidden = false;
-  const src = assetUrl(a.url);
-  const thumb = a.kind === 'voice'
-    ? '<span class="chip-ico voice-chip">' + ICONS.mic + '</span>'
-    : String(a.type || '').startsWith('image/')
-      ? '<img class="chip-thumb" src="' + esc(src) + '" alt="">'
-      : '<span class="chip-ico">' + ICONS.file + '</span>';
-  const name = a.kind === 'voice' ? 'Голосовое сообщение' : a.name;
-  const size = a.kind === 'voice' ? fmtClock(a.duration) : fmtSize(a.size);
-  el.innerHTML = '<div class="attach-chip">' + thumb +
-    '<span class="chip-name">' + esc(name) + '</span>' +
-    '<span class="chip-size">' + esc(size) + '</span>' +
-    '<button class="chip-x" data-action="remove-attach" title="Убрать">' + ICONS.close + '</button>' +
-    '</div>';
-}
-
-/* ── Личные сообщения ────────────────────────────────────────── */
-
-async function openDM(userId) {
-  if (!userId || userId === state.me.id) {
-    toast('Это вы');
-    return;
-  }
-  try {
-    const res = await api('/dm', { method: 'POST', body: { userId } });
-    addDm(res.dm);
-    selectConversation('dm', res.dm.id);
-  } catch (err) {
-    toast(err.message, 'error');
-  }
-}
+  global.NebulaChat = {
+    renderMessages, renderTyping, sendText, sendFiles, sendBlob, receiveChunk,
+    urlFor, openImage, download, retry, toggleRecord, cancelRecord, hydrateImages
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

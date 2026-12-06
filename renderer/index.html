@@ -2,20 +2,27 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: http: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss: http: https:; media-src 'self' blob:; font-src 'self' data:">
-  <meta name="theme-color" content="#0e1015">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; connect-src 'self' ws: wss:; media-src 'self' blob:; font-src 'self' data:">
+  <meta name="theme-color" content="#090b10">
   <title>Nebula</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="app.css">
 </head>
 <body>
   <div id="root"></div>
   <div id="modals"></div>
-  <div id="toasts"></div>
+  <div id="toasts" class="nb-toasts"></div>
   <div id="call-root"></div>
-  <script src="core.js"></script>
-  <script src="calls.js"></script>
+  <script src="mqtt.min.js"></script>
+  <script src="qrcode.js"></script>
+  <script src="protocol.js"></script>
+  <script src="store.js"></script>
+  <script src="net.js"></script>
+  <script src="ui.js"></script>
+  <script src="views.js"></script>
   <script src="chat.js"></script>
-  <script src="modals.js"></script>
+  <script src="calls.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

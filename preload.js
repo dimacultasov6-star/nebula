@@ -8,9 +8,10 @@ contextBridge.exposeInMainWorld('nebula', {
   getAutoLaunch: () => ipcRenderer.invoke('nebula:autolaunch:get'),
   setAutoLaunch: (enabled) => ipcRenderer.invoke('nebula:autolaunch:set', enabled),
   notify: (payload) => ipcRenderer.invoke('nebula:notify', payload),
-  qr: (text) => ipcRenderer.invoke('nebula:qr', text),
+  setStatus: (status) => ipcRenderer.invoke('nebula:status', status),
   show: () => ipcRenderer.invoke('nebula:show'),
   quit: () => ipcRenderer.invoke('nebula:quit'),
+  openSite: () => ipcRenderer.invoke('nebula:open-site'),
   getDeepLink: () => ipcRenderer.invoke('nebula:deep-link:get'),
   onNotificationClick: (callback) => {
     const handler = (_event, data) => {

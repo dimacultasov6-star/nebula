@@ -903,6 +903,12 @@ kbd {
   color: var(--muted-2);
 }
 
+.dl-meta a {
+  color: var(--accent-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .dl-list {
   display: grid;
   gap: 8px;

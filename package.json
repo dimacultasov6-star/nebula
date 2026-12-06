@@ -1,26 +1,22 @@
 {
   "name": "nebula",
   "productName": "Nebula",
-  "version": "1.0.0",
-  "description": "Nebula — мессенджер для своего круга: серверы, каналы, реакции, вложения и личные сообщения",
+  "version": "2.0.0",
+  "description": "Nebula — P2P-мессенджер для своих: друзья по коду, E2E-шифрование, сообщения через публичный relay",
   "main": "main.js",
   "author": "dima",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "test": "node tests/protocol.test.js && node tests/net.test.js",
     "dist": "electron-builder --win portable nsis",
     "dist:portable": "electron-builder --win portable",
     "dist:installer": "electron-builder --win nsis"
   },
-  "dependencies": {
-    "express": "^4.21.2",
-    "multer": "^2.0.2",
-    "qrcode": "^1.5.4",
-    "ws": "^8.18.0"
-  },
   "devDependencies": {
     "electron": "28.3.3",
-    "electron-builder": "^24.13.3"
+    "electron-builder": "^24.13.3",
+    "mqtt": "^5.17.0"
   },
   "build": {
     "appId": "com.dimacode.nebula",
@@ -31,7 +27,6 @@
     "files": [
       "main.js",
       "preload.js",
-      "server/**/*",
       "renderer/**/*",
       "assets/**/*",
       "package.json"
