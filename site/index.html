@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07090d">
+  <meta name="description" content="Nebula — мессенджер для своего круга. Серверы, каналы, личные сообщения, звонки и файлы. Работает в локальной сети или VPN, данные остаются у вас.">
+  <title>Nebula — свой круг. Свои правила.</title>
+  <link rel="icon" href="assets/icon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-logo" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9.6" fill="none" stroke="currentColor" stroke-width="1.3" opacity=".5"/>
+      <path d="M8.1 15.7V8.3l7.8 7.4V8.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-servers" viewBox="0 0 24 24">
+      <rect x="3.5" y="4" width="17" height="6.2" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <rect x="3.5" y="13.8" width="17" height="6.2" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="7.2" cy="7.1" r="1" fill="currentColor"/><circle cx="7.2" cy="16.9" r="1" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24">
+      <path d="M7.1 3.5 9.6 3l2.1 4.4-1.7 1.6a12.4 12.4 0 0 0 5 5l1.6-1.7L21 14.4l-.5 2.5a2.4 2.4 0 0 1-2.4 2A15.6 15.6 0 0 1 5.1 5.9a2.4 2.4 0 0 1 2-2.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24">
+      <rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-image" viewBox="0 0 24 24">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="8.6" cy="9.4" r="1.5" fill="currentColor"/>
+      <path d="m4.5 17 5-5 3.4 3.2 2.6-2.4 4 4.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <path d="M12 2.8 19 6v6.2c0 4.4-2.9 7.7-7 9-4.1-1.3-7-4.6-7-9V6l7-3.2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="m9 12 2.1 2.1L15.2 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24">
+      <path d="M13.2 3 6 13.2h4.6L10 21l7.4-10.4h-4.7L13.2 3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-qr" viewBox="0 0 24 24">
+      <path d="M4 4h6v6H4V4Zm2 2v2h2V6H6Zm8-2h6v6h-6V4Zm2 2v2h2V6h-2ZM4 14h6v6H4v-6Zm2 2v2h2v-2H6Zm8 0h2v-2h-2v2Zm2 2h2v2h-2v-2Zm2-4h2v2h-2v-2Zm0 4h2v2h-2v-2Zm-4 2h2v2h-2v-2Z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-tray" viewBox="0 0 24 24">
+      <path d="M4 4h16v10h-4.2a3.8 3.8 0 0 1-7.6 0H4V4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M8 20h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-windows" viewBox="0 0 24 24">
+      <path d="M3.5 5.2 11 4.2v7.1H3.5V5.2Zm8.5-1.1 8.5-1.2v8.4H12V4.1ZM3.5 12.7H11v7.1l-7.5-1V12.7Zm8.5 0h8.5v8.4l-8.5-1.2v-7.2Z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-android" viewBox="0 0 24 24">
+      <path d="M7.2 9h9.6v8.2a1.6 1.6 0 0 1-1.6 1.6h-.7v2.1a1.3 1.3 0 1 1-2.6 0v-2.1h-.4v2.1a1.3 1.3 0 1 1-2.6 0v-2.1h-.7a1.6 1.6 0 0 1-1.6-1.6V9Zm-2.5.2a1.4 1.4 0 0 1 2.8 0v5a1.4 1.4 0 0 1-2.8 0v-5Zm14.6 0a1.4 1.4 0 0 1 2.8 0v5a1.4 1.4 0 0 1-2.8 0v-5ZM8.1 4.2l-.9-1.6.7-.4 1 1.7a5.8 5.8 0 0 1 6.2 0l1-1.7.7.4-.9 1.6A5.3 5.3 0 0 1 18 7.9H6a5.3 5.3 0 0 1 2.1-3.7Zm2.1 2a.8.8 0 1 0 0-1.6.8.8 0 0 0 0 1.6Zm3.6 0a.8.8 0 1 0 0-1.6.8.8 0 0 0 0 1.6Z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24">
+      <path d="M5 12h13M13 6.5 18.5 12 13 17.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24">
+      <path d="M12 3.5v11M7.8 10.4 12 14.6l4.2-4.2M4.5 18.5h15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24">
+      <path d="m5 12.5 4.4 4.4L19 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24">
+      <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24">
+      <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+  </svg>
+
+  <div class="page-glow" aria-hidden="true">
+    <span class="glow glow-a"></span>
+    <span class="glow glow-b"></span>
+    <span class="glow glow-c"></span>
+  </div>
+
+  <header class="site-head" id="top">
+    <a class="brand" href="./" aria-label="Nebula — на главную">
+      <span class="brand-mark"><svg><use href="#i-logo"/></svg></span>
+      <span class="brand-name">Nebula</span>
+    </a>
+    <nav class="site-nav" id="site-nav">
+      <a href="#features">Возможности</a>
+      <a href="#calls">Звонки</a>
+      <a href="#screens">Скриншоты</a>
+      <a href="#how">Как подключиться</a>
+      <a href="#download">Скачать</a>
+    </nav>
+    <a class="btn btn-primary btn-sm head-cta" href="#download">Скачать</a>
+    <button class="nav-toggle" id="nav-toggle" aria-label="Открыть меню" aria-expanded="false">
+      <svg class="ic-menu"><use href="#i-menu"/></svg>
+      <svg class="ic-close"><use href="#i-close"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <div class="hero-copy reveal">
+        <span class="eyebrow"><span class="pulse-dot"></span> Мессенджер для своего круга</span>
+        <h1>Свой круг.<br><span class="grad">Свои правила.</span></h1>
+        <p class="lead">Серверы, каналы, личные сообщения, звонки и файлы. Nebula работает в локальной сети или VPN, а данные остаются на вашем компьютере — без облака и подписок.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="downloads/Nebula-Portable-1.0.0.exe" download>
+            <svg><use href="#i-windows"/></svg> Скачать для Windows
+          </a>
+          <a class="btn btn-ghost" href="downloads/Nebula-1.0.0.apk" download>
+            <svg><use href="#i-android"/></svg> Android APK
+          </a>
+        </div>
+        <div class="hero-meta">
+          <span><svg><use href="#i-check"/></svg> Без регистрации в интернете</span>
+          <span><svg><use href="#i-check"/></svg> Windows 10/11 · Android 6+</span>
+          <span><svg><use href="#i-check"/></svg> Версия 1.0.0</span>
+        </div>
+      </div>
+
+      <div class="hero-visual reveal">
+        <div class="shot-frame">
+          <div class="shot-bar">
+            <span class="dot d1"></span><span class="dot d2"></span><span class="dot d3"></span>
+            <span class="shot-title">Nebula — #общий</span>
+          </div>
+          <img src="assets/screenshots/channel.png" alt="Канал Nebula с сообщениями, реакциями и списком участников" width="1264" height="781" loading="eager" decoding="async">
+        </div>
+        <div class="float-card float-call">
+          <span class="float-avatar">А</span>
+          <span class="float-meta"><b>Алиса</b><span class="float-timer">02:14</span></span>
+          <span class="float-end"><svg><use href="#i-phone"/></svg></span>
+        </div>
+        <div class="float-card float-note">
+          <span class="float-note-ico"><svg><use href="#i-shield"/></svg></span>
+          <span class="float-meta"><b>Только ваша сеть</b><span>Данные на вашем компьютере</span></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats wrap reveal" aria-label="Коротко о Nebula">
+      <div class="stat"><b>∞</b><span>участников и каналов</span></div>
+      <div class="stat"><b>0 ₽</b><span>без подписок и рекламы</span></div>
+      <div class="stat"><b>LAN</b><span>или ваш VPN</span></div>
+      <div class="stat"><b>7 дней</b><span>автобэкапы базы</span></div>
+    </section>
+
+    <section class="section wrap" id="features">
+      <div class="section-head reveal">
+        <span class="eyebrow">Возможности</span>
+        <h2>Всё для живого общения</h2>
+        <p>Ничего лишнего: только то, чем действительно пользуются каждый день.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="feature-card reveal">
+          <span class="feature-ico"><svg><use href="#i-servers"/></svg></span>
+          <h3>Серверы и каналы</h3>
+          <p>Отдельные пространства для друзей, семьи или команды. Приглашения по коду, роли владельца, админа и участника.</p>
+        </article>
+        <article class="feature-card reveal">
+          <span class="feature-ico call"><svg><use href="#i-phone"/></svg></span>
+          <h3>Аудиозвонки</h3>
+          <p>Позвоните человеку прямо из личных сообщений или списка участников. WebRTC, микрофон и понятные кнопки.</p>
+        </article>
+        <article class="feature-card reveal">
+          <span class="feature-ico"><svg><use href="#i-mic"/></svg></span>
+          <h3>Голосовые сообщения</h3>
+          <p>Запись в один клик, встроенный плеер и отправка как обычного вложения — удобно, когда лень печатать.</p>
+        </article>
+        <article class="feature-card reveal">
+          <span class="feature-ico"><svg><use href="#i-image"/></svg></span>
+          <h3>Аватарки и файлы</h3>
+          <p>Фото профиля, изображения, документы и перетаскивание файлов прямо в окно чата. Всё хранится на вашем сервере.</p>
+        </article>
+        <article class="feature-card reveal">
+          <span class="feature-ico"><svg><use href="#i-shield"/></svg></span>
+          <h3>Данные у вас</h3>
+          <p>Никаких облачных аккаунтов. База, вложения и резервные копии лежат на компьютере, который запустил сервер.</p>
+        </article>
+        <article class="feature-card reveal">
+          <span class="feature-ico"><svg><use href="#i-tray"/></svg></span>
+          <h3>Трей и уведомления</h3>
+          <p>Сервер продолжает работать в фоне. Уведомления приходят только о новых сообщениях и не отвлекают, когда диалог открыт.</p>
+        </article>
+        <article class="feature-card reveal">
+          <span class="feature-ico"><svg><use href="#i-bolt"/></svg></span>
+          <h3>Быстрый переход</h3>
+          <p><kbd>Ctrl</kbd> + <kbd>K</kbd> открывает поиск по каналам и диалогам. Автозапуск, черновики и запоминание последнего чата.</p>
+        </article>
+        <article class="feature-card reveal">
+          <span class="feature-ico"><svg><use href="#i-qr"/></svg></span>
+          <h3>QR и бэкапы</h3>
+          <p>Поделитесь приглашением через QR-код. Каждый день создаётся резервная копия, последние семь хранятся автоматически.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section wrap split" id="calls">
+      <div class="split-copy reveal">
+        <span class="eyebrow">Звонки</span>
+        <h2>Позвоните, а не пишите</h2>
+        <p class="split-lead">Голосовой звонок начинается в один клик — из шапки диалога или из списка участников. Собеседник видит, кто звонит, и может принять или отклонить вызов.</p>
+        <ul class="check-list">
+          <li><svg><use href="#i-check"/></svg> Микрофон можно выключить в любой момент</li>
+          <li><svg><use href="#i-check"/></svg> Таймер разговора и аккуратное сворачивание в мини-окно</li>
+          <li><svg><use href="#i-check"/></svg> Звонок завершится сам, если пропадёт связь</li>
+          <li><svg><use href="#i-check"/></svg> Работает в приложении для Windows и в APK на телефоне</li>
+        </ul>
+        <a class="text-link" href="#download">Скачать Nebula <svg><use href="#i-arrow"/></svg></a>
+      </div>
+      <div class="split-visual reveal">
+        <div class="call-demo">
+          <div class="call-demo-aura"></div>
+          <div class="call-demo-card">
+            <div class="call-demo-avatar">А<span class="call-demo-status"></span></div>
+            <p class="call-demo-eyebrow">ВХОДЯЩИЙ ЗВОНОК</p>
+            <h3>Алиса</h3>
+            <p class="call-demo-hint">Аудиозвонок · Nebula</p>
+            <div class="call-demo-actions">
+              <span class="call-demo-btn decline"><svg><use href="#i-phone"/></svg></span>
+              <span class="call-demo-btn accept"><svg><use href="#i-phone"/></svg></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section wrap" id="screens">
+      <div class="section-head reveal">
+        <span class="eyebrow">Скриншоты</span>
+        <h2>Тёмный интерфейс, который не устаёт</h2>
+        <p>Спокойные цвета, плотная сетка и ничего, что отвлекает от разговора.</p>
+      </div>
+      <div class="screen-grid">
+        <figure class="screen-card reveal">
+          <img src="assets/screenshots/channel.png" alt="Канал с сообщениями и участниками" width="1264" height="781" loading="lazy" decoding="async">
+          <figcaption><b>Каналы</b><span>Сообщения, реакции, вложения и роли</span></figcaption>
+        </figure>
+        <figure class="screen-card reveal">
+          <img src="assets/screenshots/dm.png" alt="Личные сообщения Nebula" width="1264" height="781" loading="lazy" decoding="async">
+          <figcaption><b>Личные сообщения</b><span>Диалоги и кнопка звонка в шапке</span></figcaption>
+        </figure>
+        <figure class="screen-card reveal">
+          <img src="assets/screenshots/settings.png" alt="Настройки профиля Nebula" width="1264" height="781" loading="lazy" decoding="async">
+          <figcaption><b>Профиль</b><span>Имя, цвет аватара и фото</span></figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section wrap" id="how">
+      <div class="section-head reveal">
+        <span class="eyebrow">Как подключиться</span>
+        <h2>Один компьютер — и вся компания на связи</h2>
+        <p>Сервер запускается вместе с приложением. Остальным достаточно ввести адрес.</p>
+      </div>
+      <ol class="steps">
+        <li class="step reveal">
+          <span class="step-num">01</span>
+          <h3>Установите Nebula</h3>
+          <p>Скачайте portable-версию для Windows и запустите. Установка не требуется, настройки сохранятся в профиле.</p>
+        </li>
+        <li class="step reveal">
+          <span class="step-num">02</span>
+          <h3>Создайте аккаунт</h3>
+          <p>Имя пользователя и пароль — всё. Первый аккаунт становится владельцем и может создать сервер.</p>
+        </li>
+        <li class="step reveal">
+          <span class="step-num">03</span>
+          <h3>Поделитесь адресом</h3>
+          <p>Откройте «Файл → Скопировать адрес для приглашения» и отправьте адрес другу. Он увидит его на экране входа.</p>
+          <span class="address-chip">192.168.1.5:7310</span>
+        </li>
+        <li class="step reveal">
+          <span class="step-num">04</span>
+          <h3>Общайтесь</h3>
+          <p>Подключитесь из приложения для Windows или из APK на Android. Все должны быть в одной сети или VPN.</p>
+        </li>
+      </ol>
+      <div class="how-note reveal">
+        <span class="note-ico"><svg><use href="#i-shield"/></svg></span>
+        <p><b>Никакого облака.</b> Сообщения и файлы идут напрямую между устройствами и вашим сервером Nebula. Интернет не обязателен — достаточно локальной сети или VPN.</p>
+      </div>
+    </section>
+
+    <section class="section wrap download" id="download">
+      <div class="section-head reveal">
+        <span class="eyebrow">Скачать</span>
+        <h2>Nebula 1.0.0</h2>
+        <p>Выберите устройство. Для звонков понадобится микрофон, для файлов — немного свободного места.</p>
+      </div>
+      <div class="download-grid">
+        <article class="dl-card reveal">
+          <div class="dl-top">
+            <span class="dl-ico"><svg><use href="#i-windows"/></svg></span>
+            <span class="dl-tag">Рекомендуется</span>
+          </div>
+          <h3>Nebula для Windows</h3>
+          <p>Windows 10/11 · 64-bit · portable</p>
+          <a class="btn btn-primary btn-wide" href="downloads/Nebula-Portable-1.0.0.exe" download>
+            <svg><use href="#i-download"/></svg> Скачать .exe
+          </a>
+          <span class="dl-meta">66,7 МБ · версия 1.0.0</span>
+          <ul class="dl-list">
+            <li><svg><use href="#i-check"/></svg> Сервер, трей и уведомления</li>
+            <li><svg><use href="#i-check"/></svg> Звонки и голосовые сообщения</li>
+            <li><svg><use href="#i-check"/></svg> Не требует установки</li>
+          </ul>
+        </article>
+        <article class="dl-card reveal">
+          <div class="dl-top">
+            <span class="dl-ico android"><svg><use href="#i-android"/></svg></span>
+            <span class="dl-tag soft">Телефон</span>
+          </div>
+          <h3>Nebula для Android</h3>
+          <p>Android 6.0+ · APK · без Google Play</p>
+          <a class="btn btn-ghost btn-wide" href="downloads/Nebula-1.0.0.apk" download>
+            <svg><use href="#i-download"/></svg> Скачать .apk
+          </a>
+          <span class="dl-meta">0,12 МБ · версия 1.0.0</span>
+          <ul class="dl-list">
+            <li><svg><use href="#i-check"/></svg> Интерфейс, адаптированный под телефон</li>
+            <li><svg><use href="#i-check"/></svg> Микрофон для звонков и голосовых</li>
+            <li><svg><use href="#i-check"/></svg> Подключение по адресу сервера</li>
+          </ul>
+        </article>
+      </div>
+      <div class="download-warn reveal">
+        <p><b>Windows SmartScreen.</b> Файл не подписан платным сертификатом: нажмите «Подробнее → Выполнить в любом случае».</p>
+        <p><b>Android.</b> Разрешите установку из этого источника, если система спросит. APK собран вручную и не публиковался в Google Play.</p>
+      </div>
+    </section>
+
+    <section class="section wrap faq" id="faq">
+      <div class="section-head reveal">
+        <span class="eyebrow">Вопросы</span>
+        <h2>Коротко о главном</h2>
+      </div>
+      <div class="faq-list">
+        <details class="reveal">
+          <summary>Нужен ли интернет?</summary>
+          <p>Нет, если все устройства в одной локальной сети. Для связи через интернет используйте VPN — Nebula не требует внешних серверов и аккаунтов.</p>
+        </details>
+        <details class="reveal">
+          <summary>Где хранятся сообщения?</summary>
+          <p>На компьютере, где запущен сервер Nebula: база и вложения лежат в папке данных приложения. Каждый день создаётся резервная копия, хранятся последние семь.</p>
+        </details>
+        <details class="reveal">
+          <summary>Как пригласить человека?</summary>
+          <p>В настройках сервера есть код приглашения и QR-код. Друг открывает Nebula, подключается к вашему адресу и вводит код — после этого сервер появится в списке.</p>
+        </details>
+        <details class="reveal">
+          <summary>Почему Windows предупреждает о файле?</summary>
+          <p>Приложение не подписано коммерческим сертификатом. Это нормально для небольшого проекта: скачайте файл с этой страницы и подтвердите запуск через SmartScreen.</p>
+        </details>
+        <details class="reveal">
+          <summary>Работают ли звонки на телефоне?</summary>
+          <p>Да. APK открывает интерфейс Nebula в защищённом WebView и запрашивает доступ к микрофону. Телефон и компьютер должны быть в одной сети или VPN.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap foot-inner">
+      <div class="foot-brand">
+        <span class="brand-mark small"><svg><use href="#i-logo"/></svg></span>
+        <div><b>Nebula</b><span>Мессенджер для своего круга</span></div>
+      </div>
+      <p class="foot-note">Локальная сеть · Данные остаются у вас · Версия 1.0.0</p>
+      <div class="foot-links">
+        <a href="#features">Возможности</a>
+        <a href="#download">Скачать</a>
+        <a href="#faq">Вопросы</a>
+        <a href="#top">Наверх</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

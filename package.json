@@ -1,0 +1,63 @@
+{
+  "name": "nebula",
+  "productName": "Nebula",
+  "version": "1.0.0",
+  "description": "Nebula — мессенджер для своего круга: серверы, каналы, реакции, вложения и личные сообщения",
+  "main": "main.js",
+  "author": "dima",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable nsis",
+    "dist:portable": "electron-builder --win portable",
+    "dist:installer": "electron-builder --win nsis"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "multer": "^2.0.2",
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "28.3.3",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.dimacode.nebula",
+    "productName": "Nebula",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "server/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "protocols": [
+      {
+        "name": "Nebula",
+        "schemes": [
+          "nebula"
+        ]
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Nebula-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Nebula-Portable-${version}.${ext}"
+    }
+  }
+}
