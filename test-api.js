@@ -83,6 +83,7 @@ async function main() {
   });
   check('preflight возвращает 204', raw.status === 204, raw.status);
   check('preflight разрешает X-Token', String(raw.headers.get('access-control-allow-headers')).includes('X-Token'));
+  check('preflight разрешает локальную сеть', raw.headers.get('access-control-allow-private-network') === 'true');
 
   let res = await request('GET', '/api/health');
   check('health отвечает', res.status === 200 && res.data.name === 'Nebula', res.data);
