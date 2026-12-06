@@ -37,15 +37,17 @@ try {
   }
   step('без сервера запрос не отправляется', guarded);
 
+  const alternateHost = location.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';
+  const targetBase = 'http://' + alternateHost + ':' + (location.port || '80');
   const address = q('[data-server-form] input[name="address"]');
-  address.value = location.origin;
+  address.value = targetBase;
   q('[data-server-form]').requestSubmit();
 
   await waitFor(() => q('#auth-form'), 8000);
   out.afterConnectForm = !!q('#auth-form');
   out.serverLabel = (q('[data-server-label]') || {}).textContent || '';
   out.serverStored = localStorage.getItem('nebula_server') || '';
-  step('подключение к серверу открывает вход', out.afterConnectForm && out.serverStored === location.origin);
+  step('подключение к серверу открывает вход', out.afterConnectForm && out.serverStored === targetBase);
 
   q('[data-auth-tab="register"]').click();
   await sleep(150);
