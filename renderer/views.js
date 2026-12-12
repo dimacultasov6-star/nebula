@@ -108,7 +108,7 @@
           '<div style="margin-top:22px;display:flex;flex-direction:column;gap:11px">' +
             feature(I.shield, 'Ключи только у вас', 'Профиль и переписка хранятся на этом устройстве.') +
             feature(I.bolt, 'Без серверов', 'Публичный relay передаёт шифрованные пакеты и не хранит аккаунты или переписку.') +
-            feature(I.users, 'Друзья по коду', 'Один код — и вы на связи. Никаких анкет и поиска людей.') +
+            feature(I.users, 'Друзья по коду', 'Один код — и вы на связи. Группы и каналы можно найти в каталоге.') +
           '</div>' +
           '<div class="nb-onboard-actions"><button class="btn primary" data-action="ob-begin">Создать профиль</button></div>' +
           '<p class="nb-onboard-note">Nebula не собирает аналитику и не просит номер телефона. Всё, что нужно — имя и ваш ключ.</p>' +
@@ -161,7 +161,7 @@
           '<div class="nb-feature-list">' +
             feature(I.shield, 'End-to-end шифрование', 'ECDH P-256, HKDF-SHA256 и AES-256-GCM.') +
             feature(I.bolt, 'Работает через интернет', 'Публичный MQTT-relay с автоматическим выбором.') +
-            feature(I.users, 'Друзья по коду', 'Только личные чаты. Без групп и каналов.') +
+            feature(I.users, 'Друзья, группы, каналы', 'Личные чаты по коду, группы для всех и каналы для публикаций.') +
           '</div>' +
         '</div>' +
         '<div class="nb-onboard-body">' + body + '</div>' +
@@ -243,6 +243,11 @@
     const modal = UI.state.modal;
     if (!modal) { host.innerHTML = ''; return; }
     if (modal.type === 'add') { modal.code = modal.code || ''; host.innerHTML = addModal(modal); bindAdd(); return; }
+    if (modal.type === 'new') { host.innerHTML = newModal(modal); return; }
+    if (modal.type === 'create') { host.innerHTML = createModal(modal); bindCreate(); return; }
+    if (modal.type === 'catalog') { host.innerHTML = catalogModal(modal); bindCatalog(); return; }
+    if (modal.type === 'members') { host.innerHTML = membersModal(modal); return; }
+    if (modal.type === 'group') { host.innerHTML = groupModal(modal); return; }
     if (modal.type === 'qr') { host.innerHTML = qrModal(); return; }
     if (modal.type === 'settings') { host.innerHTML = settingsModal(modal); bindSettings(); return; }
     if (modal.type === 'friend') { host.innerHTML = friendModal(modal); return; }
@@ -272,7 +277,7 @@
           '<div class="nb-mini-actions"><button class="icon-btn" data-action="copy-code" title="Скопировать">' + I.copy + '</button>' +
             '<button class="icon-btn" data-action="show-qr" title="QR">' + I.qr + '</button></div>' +
         '</div>' +
-        '<p class="nb-field-help" style="margin-top:14px">Nebula не ищет людей по имени или телефону. Добавить вас может только тот, кому вы дали код.</p>' +
+        '<p class="nb-field-help" style="margin-top:14px">Nebula не ищет людей по имени или телефону. Добавить вас может только тот, кому вы дали код. Группы и каналы можно найти в публичном каталоге.</p>' +
       '</div>' +
       '<div class="nb-modal-foot">' +
         '<button class="btn ghost" data-action="modal-close">Отмена</button>' +
@@ -383,7 +388,7 @@
             '<button class="btn danger" data-action="settings-clear-history">Очистить переписку</button>' +
             '<button class="btn danger" data-action="settings-reset">Сбросить профиль</button>' +
           '</div></div>' +
-        '<p class="nb-field-help" style="margin-top:16px;text-align:center">Nebula ' + esc(modal.version || '2.0.0') + ' · P2P · <button class="link-btn" data-action="open-site">сайт проекта</button></p>' +
+        '<p class="nb-field-help" style="margin-top:16px;text-align:center">Nebula ' + esc(modal.version || '2.1.0') + ' · P2P · <button class="link-btn" data-action="open-site">сайт проекта</button></p>' +
       '</div>' +
       '<div class="nb-modal-foot">' +
         '<button class="btn ghost" data-action="modal-close">Закрыть</button>' +
@@ -463,6 +468,345 @@
     const img = UI.$('#image-full');
     if (!img) return;
     global.NebulaChat.urlFor(modal.id).then((url) => { if (url) img.src = url; }).catch(() => {});
+  }
+
+  /* ── Группы и каналы: модальные окна ─────────────────────── */
+
+  function countLabel(n, one, few, many) {
+    const value = Math.abs(Number(n) || 0) % 100;
+    const last = value % 10;
+    if (value > 10 && value < 20) return many;
+    if (last === 1) return one;
+    if (last >= 2 && last <= 4) return few;
+    return many;
+  }
+
+  function newModal() {
+    return wrapModal(
+      modalHead('Создать или найти', 'Группы, каналы, друзья и публичный каталог', I.plus) +
+      '<div class="nb-modal-body">' +
+        '<div class="nb-pick-list">' +
+          '<button class="nb-pick-row" data-action="open-create" data-kind="group">' +
+            '<span class="nb-pick-icon">' + I.users + '</span>' +
+            '<span class="nb-pick-text"><b>Создать группу</b><small>Несколько участников, пишут все. Сообщения шифруются групповым ключом.</small></span>' +
+            '<span class="nb-pick-arrow">›</span></button>' +
+          '<button class="nb-pick-row" data-action="open-create" data-kind="channel">' +
+            '<span class="nb-pick-icon">' + I.channel + '</span>' +
+            '<span class="nb-pick-text"><b>Создать канал</b><small>Публикуют владелец и администраторы, остальные читают.</small></span>' +
+            '<span class="nb-pick-arrow">›</span></button>' +
+          '<button class="nb-pick-row" data-action="open-add">' +
+            '<span class="nb-pick-icon">' + I.plus + '</span>' +
+            '<span class="nb-pick-text"><b>Добавить друга по коду</b><small>Личный чат с человеком, которому вы дали свой код.</small></span>' +
+            '<span class="nb-pick-arrow">›</span></button>' +
+          '<button class="nb-pick-row" data-action="open-catalog">' +
+            '<span class="nb-pick-icon">' + I.compass + '</span>' +
+            '<span class="nb-pick-text"><b>Публичный каталог</b><small>Найти группу или канал по названию и отправить заявку.</small></span>' +
+            '<span class="nb-pick-arrow">›</span></button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="nb-modal-foot"><button class="btn ghost" data-action="modal-close">Закрыть</button></div>', false);
+  }
+
+  function createDraft(modal) {
+    if (!modal.draft) modal.draft = { name: '', about: '', catalog: false };
+    if (typeof modal.draft.catalog !== 'boolean') modal.draft.catalog = false;
+    return modal.draft;
+  }
+
+  function createModal(modal) {
+    const draft = createDraft(modal);
+    const isChannel = modal.kind === 'channel';
+    return wrapModal(
+      modalHead(isChannel ? 'Новый канал' : 'Новая группа',
+        isChannel ? 'Публикации пишут владелец и администраторы' : 'Пишут все участники, история — только у участников',
+        isChannel ? I.channel : I.users) +
+      '<div class="nb-modal-body">' +
+        '<div class="nb-field"><label class="nb-field-label" for="group-name">Название</label>' +
+          '<input class="input" id="group-name" type="text" maxlength="80" placeholder="' + (isChannel ? 'Например, Новости проекта' : 'Например, Команда') + '" value="' + esc(draft.name) + '"></div>' +
+        '<div class="nb-field"><label class="nb-field-label" for="group-about">Описание <span class="nb-field-help" style="margin:0">(необязательно)</span></label>' +
+          '<textarea class="input nb-textarea" id="group-about" maxlength="240" rows="3" placeholder="О чём ' + (isChannel ? 'канал' : 'группа') + '">' + esc(draft.about) + '</textarea></div>' +
+        '<div class="nb-toggle-row"><div class="nb-toggle-text"><b>Показывать в каталоге</b>' +
+          '<small>Название, описание и число участников будут видны всем. Вход — по заявке и подтверждению.</small></div>' +
+          '<button class="nb-switch' + (draft.catalog ? ' on' : '') + '" data-action="group-catalog-form" role="switch" aria-checked="' + (!!draft.catalog) + '"></button></div>' +
+        '<p class="nb-field-help" style="margin-top:14px">' + (isChannel
+          ? 'В канале сообщения могут публиковать только владелец и назначенные администраторы. Подписчики читают и получают уведомления.'
+          : 'Групповой ключ раздаётся каждому участнику отдельно. Новые участники не получают старую переписку.') + '</p>' +
+      '</div>' +
+      '<div class="nb-modal-foot">' +
+        '<button class="btn ghost" data-action="modal-close">Отмена</button>' +
+        '<button class="btn primary" data-action="group-create">' + (isChannel ? 'Создать канал' : 'Создать группу') + '</button>' +
+      '</div>', false);
+  }
+
+  function bindCreate() {
+    const modal = UI.state.modal;
+    const name = UI.$('#group-name');
+    const about = UI.$('#group-about');
+    if (name) {
+      name.addEventListener('input', () => { createDraft(modal).name = name.value; });
+      name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); createGroup(); } });
+      setTimeout(() => name.focus(), 80);
+    }
+    if (about) about.addEventListener('input', () => { createDraft(modal).about = about.value; });
+  }
+
+  function catalogItemRow(item) {
+    const local = !!Store.getGroup(item.id);
+    const pending = Store.isJoinPending(item.id);
+    const isChannel = item.type === 'channel';
+    const owner = item.ownerName ? ' · ' + item.ownerName : '';
+    let action;
+    if (local) action = '<button class="btn ghost small" data-action="open-group" data-id="' + esc(item.id) + '">Открыть</button>';
+    else if (pending) action = '<span class="nb-role-pill">Заявка отправлена</span>';
+    else action = '<button class="btn primary small" data-action="catalog-join" data-id="' + esc(item.id) + '">Вступить</button>';
+    return '<div class="nb-catalog-row">' +
+      UI.avatarHtml({ name: item.name, avatar: item.avatar, color: item.color, id: item.id }, 44) +
+      '<div class="nb-catalog-meta"><div class="nb-catalog-title"><b>' + esc(item.name || 'Без названия') + '</b>' +
+        '<span class="nb-kind-pill">' + (isChannel ? 'канал' : 'группа') + '</span></div>' +
+        '<small>' + esc((item.count || 0) + ' ' + countLabel(item.count, 'участник', 'участника', 'участников') + owner) + '</small>' +
+        (item.about ? '<p>' + esc(item.about) + '</p>' : '') +
+      '</div>' +
+      '<div class="nb-catalog-action">' + action + '</div>' +
+    '</div>';
+  }
+
+  function catalogModal(modal) {
+    const q = String(modal.query || '').trim().toLowerCase();
+    const items = (UI.state.catalog.items || []).filter((item) =>
+      !q || String(item.name || '').toLowerCase().includes(q) || String(item.about || '').toLowerCase().includes(q));
+    items.sort((a, b) => (b.count || 0) - (a.count || 0));
+    const loading = UI.state.catalog.loading;
+    return wrapModal(
+      modalHead('Публичный каталог', 'Найдите группу или канал по названию', I.compass) +
+      '<div class="nb-modal-body">' +
+        '<div class="nb-side-search" style="margin:0 0 14px">' + I.search +
+          '<input id="catalog-search" type="text" placeholder="Поиск по названию" value="' + esc(modal.query || '') + '" autocomplete="off"></div>' +
+        '<div class="nb-catalog-list">' +
+          (items.length ? items.map(catalogItemRow).join('') :
+            '<div class="nb-empty-list"><b>' + (loading ? 'Загружаем каталог…' : q ? 'Ничего не найдено' : 'Каталог пока пуст') + '</b>' +
+            (loading ? 'Получаем публичные записи с relay.' : 'Попробуйте другое название или создайте свою группу.') + '</div>') +
+        '</div>' +
+      '</div>' +
+      '<div class="nb-modal-foot">' +
+        '<button class="btn ghost" data-action="catalog-refresh">Обновить</button>' +
+        '<button class="btn ghost" data-action="open-create" data-kind="group">Создать группу</button>' +
+        '<button class="btn primary" data-action="open-create" data-kind="channel">Создать канал</button>' +
+      '</div>', true);
+  }
+
+  function bindCatalog() {
+    const modal = UI.state.modal;
+    const input = UI.$('#catalog-search');
+    if (!input) return;
+    input.addEventListener('input', () => {
+      modal.query = input.value;
+      renderModal();
+      const next = UI.$('#catalog-search');
+      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+    });
+    setTimeout(() => input.focus(), 80);
+  }
+
+  function membersModal(modal) {
+    const group = Store.getGroup(modal.id);
+    if (!group) return wrapModal(modalHead('Участники', 'Группа не найдена', I.users) +
+      '<div class="nb-modal-body"><p class="nb-field-help">Возможно, группа была удалена.</p></div>' +
+      '<div class="nb-modal-foot"><button class="btn ghost" data-action="modal-close">Закрыть</button></div>', false);
+    const G = global.NebulaGroups;
+    const admin = G.isAdmin(group);
+    const me = UI.myId();
+    const isChannel = group.type === 'channel';
+    const members = (group.members || []).slice().sort((a, b) => {
+      const rank = (r) => (r.role === 'owner' ? 0 : r.role === 'admin' ? 1 : 2);
+      return rank(a) - rank(b) || String(a.name || '').localeCompare(String(b.name || ''), 'ru');
+    });
+    const requests = admin ? (group.joinRequests || []) : [];
+    const friendIds = new Set(members.map((m) => m.id));
+    const candidates = admin ? Store.friends.filter((f) => !friendIds.has(f.id)).slice(0, 40) : [];
+
+    const list = members.map((m) => {
+      const isOwner = m.role === 'owner';
+      const roleLabel = isOwner ? 'Владелец' : m.role === 'admin' ? 'Администратор' : 'Участник';
+      let controls = '';
+      if (G.isOwner(group) && !isOwner) {
+        controls += '<button class="btn ghost small" data-action="member-role" data-id="' + esc(group.id) + '" data-member="' + esc(m.id) + '" data-role="' + (m.role === 'admin' ? 'member' : 'admin') + '">' +
+          (m.role === 'admin' ? 'Снять админа' : 'Сделать админом') + '</button>';
+      }
+      if (admin && !isOwner && m.id !== me && (G.isOwner(group) || m.role !== 'admin')) {
+        controls += '<button class="btn danger small" data-action="member-remove" data-id="' + esc(group.id) + '" data-member="' + esc(m.id) + '">Исключить</button>';
+      }
+      return '<div class="nb-member-row">' + UI.avatarHtml(m, 38, null) +
+        '<div class="nb-member-meta"><b>' + esc(m.name || 'Участник') + (m.id === me ? ' <span class="nb-me-pill">вы</span>' : '') + '</b>' +
+          '<small class="nb-role-' + esc(m.role) + '">' + (isOwner ? I.crown + ' ' : '') + esc(roleLabel) + '</small></div>' +
+        (controls ? '<div class="nb-member-actions">' + controls + '</div>' : '') +
+      '</div>';
+    }).join('');
+
+    const requestBlock = requests.length
+      ? '<div class="nb-field"><span class="nb-field-label">Заявки на вступление</span>' +
+        requests.map((r) => '<div class="nb-member-row">' + UI.avatarHtml(r, 38, null) +
+          '<div class="nb-member-meta"><b>' + esc(r.name || 'Участник') + '</b><small class="nb-field-help">' + esc(P.formatCode(r.from)) + '</small></div>' +
+          '<div class="nb-member-actions">' +
+            '<button class="btn primary small" data-action="join-approve" data-id="' + esc(group.id) + '" data-request="' + esc(r.id) + '">Принять</button>' +
+            '<button class="btn ghost small" data-action="join-decline" data-id="' + esc(group.id) + '" data-request="' + esc(r.id) + '">Отклонить</button>' +
+          '</div></div>').join('') + '</div>'
+      : '';
+
+    const addBlock = candidates.length
+      ? '<div class="nb-field"><span class="nb-field-label">Добавить друзей</span>' +
+        candidates.map((f) => '<div class="nb-member-row">' + UI.avatarHtml(f, 36, !!f.online) +
+          '<div class="nb-member-meta"><b>' + esc(f.name) + '</b><small class="nb-field-help">' + (f.online ? 'в сети' : 'не в сети') + '</small></div>' +
+          '<div class="nb-member-actions"><button class="btn ghost small" data-action="members-add" data-id="' + esc(group.id) + '" data-member="' + esc(f.id) + '">Добавить</button></div>' +
+        '</div>').join('') + '</div>'
+      : '';
+
+    return wrapModal(
+      modalHead('Участники', (group.name || '') + ' · ' + members.length + ' ' + countLabel(members.length, 'участник', 'участника', 'участников'), isChannel ? I.channel : I.users) +
+      '<div class="nb-modal-body">' +
+        requestBlock +
+        '<div class="nb-field"><span class="nb-field-label">Состав</span><div class="nb-member-list">' + list + '</div></div>' +
+        addBlock +
+        (isChannel ? '<p class="nb-field-help">Публиковать сообщения могут владелец и администраторы.</p>' : '') +
+      '</div>' +
+      '<div class="nb-modal-foot">' +
+        '<button class="btn ghost" data-action="modal-close">Закрыть</button>' +
+        '<button class="btn ghost" data-action="open-group" data-id="' + esc(group.id) + '">К переписке</button>' +
+      '</div>', true);
+  }
+
+  function groupModal(modal) {
+    const group = Store.getGroup(modal.id);
+    if (!group) return '';
+    const G = global.NebulaGroups;
+    const admin = G.isAdmin(group);
+    const owner = G.isOwner(group);
+    const isChannel = group.type === 'channel';
+    const role = G.roleOf(group);
+    const roleLabel = role === 'owner' ? 'Владелец' : role === 'admin' ? 'Администратор' : 'Участник';
+    const count = (group.members || []).length;
+    return wrapModal(
+      modalHead(group.name, (isChannel ? 'Канал' : 'Группа') + ' · ' + count + ' ' + countLabel(count, 'участник', 'участника', 'участников'), isChannel ? I.channel : I.users) +
+      '<div class="nb-modal-body">' +
+        '<div class="nb-group-info">' +
+          UI.avatarHtml({ name: group.name, avatar: group.avatar, color: group.color, id: group.id }, 64) +
+          '<div><b>' + esc(group.name) + '</b><small class="nb-role-' + esc(role) + '">' + (role === 'owner' ? I.crown + ' ' : '') + esc(roleLabel) + '</small>' +
+            (group.about ? '<p>' + esc(group.about) + '</p>' : '') + '</div>' +
+        '</div>' +
+        '<div class="nb-field"><span class="nb-field-label">Участники</span>' +
+          '<button class="btn ghost" data-action="group-members" data-id="' + esc(group.id) + '">' + I.users + ' Открыть список участников</button></div>' +
+        (admin ? '<div class="nb-toggle-row"><div class="nb-toggle-text"><b>Публичный каталог</b>' +
+          '<small>Показывать название и описание в каталоге. Вход — по заявке и подтверждению.</small></div>' +
+          '<button class="nb-switch' + (group.catalog ? ' on' : '') + '" data-action="group-catalog-toggle" data-id="' + esc(group.id) + '" role="switch" aria-checked="' + (!!group.catalog) + '"></button></div>' : '') +
+        '<div class="nb-danger-zone"><b>' + (owner ? 'Управление' : 'Выход') + '</b><p>' +
+          (owner
+            ? 'Удаление канала или группы очистит переписку на этом устройстве у всех, кто получит сигнал. Действие необратимо.'
+            : 'Выйти можно в любой момент. Владелец получит сигнал и обновит ключ группы.') + '</p>' +
+          '<div style="display:flex;gap:7px;flex-wrap:wrap">' +
+            (owner
+              ? '<button class="btn danger" data-action="group-delete" data-id="' + esc(group.id) + '">Удалить ' + (isChannel ? 'канал' : 'группу') + '</button>'
+              : '<button class="btn danger" data-action="group-leave" data-id="' + esc(group.id) + '">' + I.leave + ' Выйти</button>') +
+          '</div></div>' +
+      '</div>' +
+      '<div class="nb-modal-foot"><button class="btn ghost" data-action="modal-close">Закрыть</button></div>', false);
+  }
+
+  function createGroup() {
+    const modal = UI.state.modal;
+    if (!modal || modal.type !== 'create') return;
+    const draft = createDraft(modal);
+    const nameInput = UI.$('#group-name');
+    const aboutInput = UI.$('#group-about');
+    const name = String((nameInput && nameInput.value) || draft.name || '').trim();
+    const about = String((aboutInput && aboutInput.value) || draft.about || '').trim();
+    if (name.length < 2) { UI.toast('Название должно быть не короче 2 символов', 'error'); return; }
+    if (!global.NebulaGroups) return;
+    try {
+      const group = global.NebulaGroups.create(modal.kind, { name, about, catalog: !!draft.catalog });
+      if (!group) return;
+      UI.closeModal();
+      UI.openGroup(group.id);
+      UI.renderSide();
+      UI.openModal({ type: 'members', id: group.id });
+      UI.toast((group.type === 'channel' ? 'Канал' : 'Группа') + ' «' + name + '» создан' + (group.type === 'channel' ? '' : 'а'), 'success');
+    } catch (err) {
+      UI.toast(err && err.message ? err.message : 'Не удалось создать', 'error');
+    }
+  }
+
+  async function addCatalogItem(id) {
+    const item = (UI.state.catalog.items || []).find((x) => x.id === id);
+    if (!item || !global.NebulaGroups) return;
+    await global.NebulaGroups.joinFromCatalog(item);
+    renderModal();
+  }
+
+  async function joinGroupByItem(id) {
+    const group = Store.getGroup(id);
+    if (group) { UI.closeModal(); UI.openGroup(id); return; }
+    await addCatalogItem(id);
+  }
+
+  async function membersAdd(groupId, memberId) {
+    if (!global.NebulaGroups) return;
+    const added = await global.NebulaGroups.addMembers(groupId, [memberId]);
+    if (added) {
+      UI.toast('Участник добавлен', 'success');
+      renderModal();
+      UI.renderSide();
+    } else {
+      UI.toast('Не удалось добавить участника', 'error');
+    }
+  }
+
+  async function memberRole(groupId, memberId, role) {
+    if (!global.NebulaGroups) return;
+    const ok = await global.NebulaGroups.setRole(groupId, memberId, role);
+    if (ok) { UI.toast(role === 'admin' ? 'Права администратора выданы' : 'Права администратора сняты', 'info'); renderModal(); }
+  }
+
+  async function memberRemove(groupId, memberId) {
+    if (!global.NebulaGroups) return;
+    if (!global.confirm('Исключить участника? Его ключ будет заменён новым.')) return;
+    const ok = await global.NebulaGroups.removeMember(groupId, memberId);
+    if (ok) { renderModal(); UI.renderSide(); }
+  }
+
+  async function joinApprove(groupId, requestId) {
+    if (!global.NebulaGroups) return;
+    await global.NebulaGroups.approveJoin(groupId, requestId);
+    renderModal();
+    UI.renderSide();
+  }
+
+  async function joinDecline(groupId, requestId) {
+    if (!global.NebulaGroups) return;
+    await global.NebulaGroups.declineJoin(groupId, requestId);
+    renderModal();
+    UI.renderSide();
+  }
+
+  async function leaveGroup(groupId) {
+    if (!global.NebulaGroups) return;
+    if (!global.confirm('Выйти из группы? Переписка на этом устройстве будет удалена.')) return;
+    await global.NebulaGroups.leaveGroup(groupId);
+    UI.closeModal();
+  }
+
+  async function deleteGroup(groupId) {
+    if (!global.NebulaGroups) return;
+    if (!global.confirm('Удалить группу для всех? Это действие необратимо.')) return;
+    await global.NebulaGroups.deleteGroup(groupId);
+    UI.closeModal();
+  }
+
+  async function toggleGroupCatalog(groupId) {
+    if (!global.NebulaGroups) return;
+    const group = Store.getGroup(groupId);
+    if (!group) return;
+    const on = !group.catalog;
+    await global.NebulaGroups.setCatalog(groupId, on);
+    UI.toast(on ? 'Группа добавлена в публичный каталог' : 'Группа убрана из каталога', 'info');
+    renderModal();
   }
 
   /* ── Обработчики модальных действий ────────────────────────── */
@@ -589,6 +933,25 @@
         UI.toast('Пользователь заблокирован', 'info');
         break;
       }
+      case 'group-catalog-form': {
+        const draft = createDraft(modal);
+        draft.catalog = !draft.catalog;
+        el.classList.toggle('on', draft.catalog);
+        el.setAttribute('aria-checked', String(draft.catalog));
+        break;
+      }
+      case 'group-create': createGroup(); break;
+      case 'catalog-refresh': UI.openCatalog(); break;
+      case 'catalog-join': addCatalogItem(el.dataset.id); break;
+      case 'open-group': UI.closeModal(); UI.openGroup(el.dataset.id); break;
+      case 'members-add': membersAdd(el.dataset.id, el.dataset.member); break;
+      case 'member-role': memberRole(el.dataset.id, el.dataset.member, el.dataset.role); break;
+      case 'member-remove': memberRemove(el.dataset.id, el.dataset.member); break;
+      case 'join-approve': joinApprove(el.dataset.id, el.dataset.request); break;
+      case 'join-decline': joinDecline(el.dataset.id, el.dataset.request); break;
+      case 'group-catalog-toggle': toggleGroupCatalog(el.dataset.id); break;
+      case 'group-leave': leaveGroup(el.dataset.id); break;
+      case 'group-delete': deleteGroup(el.dataset.id); break;
       case 'open-site': {
         if (global.nebula && global.nebula.openSite) global.nebula.openSite();
         else global.open('https://dimacultasov6-star.github.io/nebula/', '_blank');
@@ -618,7 +981,18 @@
       kind: 'friend', id: f.id, name: f.name,
       sub: f.online ? 'в сети' : 'не в сети', avatar: f
     }));
+    Store.groups.forEach((g) => {
+      const count = (g.members || []).length;
+      items.push({
+        kind: 'group', id: g.id, name: g.name,
+        sub: (g.type === 'channel' ? 'канал' : 'группа') + ' · ' + count + ' уч.',
+        avatar: { name: g.name, avatar: g.avatar, color: g.color, id: g.id }
+      });
+    });
     items.push(
+      { kind: 'action', action: 'open-create-group', name: 'Создать группу', sub: '', icon: I.users },
+      { kind: 'action', action: 'open-create-channel', name: 'Создать канал', sub: '', icon: I.channel },
+      { kind: 'action', action: 'open-catalog', name: 'Публичный каталог', sub: 'группы и каналы', icon: I.compass },
       { kind: 'action', action: 'open-add', name: 'Добавить друга', sub: 'Ctrl N', icon: I.plus },
       { kind: 'action', action: 'open-settings', name: 'Настройки', sub: '', icon: I.gear },
       { kind: 'action', action: 'copy-code', name: 'Скопировать мой код', sub: P.formatCode(UI.myCode()), icon: I.copy },
@@ -646,7 +1020,7 @@
         '<div class="nb-palette-list">' +
           (items.length ? items.map((item, index) =>
             '<button class="nb-palette-item' + (index === state.palette.index ? ' active' : '') + '" data-action="palette-run" data-index="' + index + '">' +
-              (item.kind === 'friend' ? UI.avatarHtml(item.avatar, 26, !!item.avatar.online) : '<span style="color:var(--nb-muted)">' + item.icon + '</span>') +
+              (item.kind === 'friend' || item.kind === 'group' ? UI.avatarHtml(item.avatar, 26, item.kind === 'friend' ? !!item.avatar.online : null) : '<span style="color:var(--nb-muted)">' + item.icon + '</span>') +
               '<span>' + esc(item.name) + '</span><small>' + esc(item.sub || '') + '</small>' +
             '</button>').join('') :
             '<div class="nb-palette-empty">Ничего не найдено</div>') +
@@ -678,9 +1052,13 @@
     if (!item) return;
     UI.closePalette();
     if (item.kind === 'friend') { UI.openChat(item.id, { focus: true }); return; }
+    if (item.kind === 'group') { UI.openGroup(item.id); return; }
     if (item.action === 'copy-code') { UI.copyCode(); return; }
     if (item.action === 'show-qr') { UI.openModal({ type: 'qr' }); return; }
     if (item.action === 'open-add') { UI.openModal({ type: 'add' }); return; }
+    if (item.action === 'open-catalog') { UI.openCatalog(); return; }
+    if (item.action === 'open-create-group') { UI.openModal({ type: 'create', kind: 'group' }); return; }
+    if (item.action === 'open-create-channel') { UI.openModal({ type: 'create', kind: 'channel' }); return; }
     if (item.action === 'open-settings') { UI.openModal({ type: 'settings' }); }
   }
 

@@ -518,6 +518,7 @@ ipcMain.handle('nebula:notify', (event, payload) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('nebula:notification-open', {
         friendId: data.friendId || null,
+        groupId: data.groupId || null,
         messageId: data.messageId || null,
         type: data.type || null
       });

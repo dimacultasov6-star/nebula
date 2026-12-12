@@ -28,6 +28,24 @@
   let currentlyPlaying = null;
 
   function friend() { return UI.activeFriend(); }
+  function activeGroup() { return UI.activeGroup ? UI.activeGroup() : null; }
+
+  function groupKey(group, version) {
+    const raw = global.NebulaGroups.keyFor(group, version);
+    if (!raw) throw new Error('Нет ключа группы');
+    return P.importGroupKey(raw);
+  }
+
+  async function fanout(group, envelope, msgId) {
+    const targets = (group.members || []).filter((m) => m.id !== Store.identity.id && m.id !== envelope.from);
+    await Promise.allSettled(targets.map((member) =>
+      Net.sendMessage(member.id, envelope, { gid: group.id, msgId: msgId })
+    ));
+  }
+
+  function canPost(group) {
+    return !!group && (group.type !== 'channel' || global.NebulaGroups.isAdmin(group));
+  }
 
   function links(text) {
     return esc(text).replace(/(https?:\/\/[^\s<]+)/g, (url) => {
@@ -79,16 +97,28 @@
   function renderMessages() {
     const list = UI.$('#messages');
     const f = friend();
-    if (!list || !f) return;
-    const messages = Store.messages(f.id);
+    const group = activeGroup();
+    if (!list || (!f && !group)) return;
+    const messages = group ? Store.groupMessages(group.id) : Store.messages(f.id);
     const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 160;
     let html = '';
     let lastDay = '';
     let prev = null;
 
     if (!messages.length) {
-      list.innerHTML = '<div class="nb-chat-empty">' + UI.avatarHtml(f, 62, !!f.online) +
-        '<b>' + esc(f.name) + '</b><p>Начните личную переписку. Сообщения шифруются на этом устройстве и расшифровываются только у вас и у ' + esc(f.name) + '.</p></div>';
+      if (group) {
+        const isChannel = group.type === 'channel';
+        list.innerHTML = '<div class="nb-chat-empty">' +
+          '<span class="nb-group-mark">' + (isChannel ? I.channel : I.users) + '</span>' +
+          '<b>' + esc(group.name) + '</b><p>' +
+          (isChannel
+            ? (global.NebulaGroups.isAdmin(group) ? 'Опубликуйте первое сообщение — подписчики увидят его и получат уведомление.' : 'В канале пока нет публикаций. Здесь пишут только владелец и администраторы.')
+            : 'Начните переписку. Сообщения шифруются групповым ключом и доступны только участникам.') +
+          '</p></div>';
+      } else {
+        list.innerHTML = '<div class="nb-chat-empty">' + UI.avatarHtml(f, 62, !!f.online) +
+          '<b>' + esc(f.name) + '</b><p>Начните личную переписку. Сообщения шифруются на этом устройстве и расшифровываются только у вас и у ' + esc(f.name) + '.</p></div>';
+      }
       renderTyping(f);
       return;
     }
@@ -101,11 +131,15 @@
         prev = null;
       }
       const out = m.dir === 'out';
-      const grouped = prev && prev.dir === m.dir && (m.at - prev.at < 5 * 60 * 1000);
-      html += '<div class="nb-msg ' + (out ? 'out' : 'in') + (grouped ? ' grouped' : '') + '" data-mid="' + esc(m.id) + '">' +
-        '<div class="nb-msg-avatar">' + UI.avatarHtml(out ? (Store.profile || { name: 'Я' }) : f, 30, null) + '</div>' +
+      const author = out
+        ? (Store.profile || { name: 'Я' })
+        : (group ? (global.NebulaGroups.memberById(group, m.from) || { id: m.from, name: 'Участник', color: UI.colorFor(m.from) }) : f);
+      const grouped = prev && prev.dir === m.dir && prev.from === m.from && (m.at - prev.at < 5 * 60 * 1000);
+      const showAuthor = !out && (group ? !grouped : !grouped);
+      html += '<div class="nb-msg ' + (out ? 'out' : 'in') + (grouped ? ' grouped' : '') + (group ? ' nb-msg-group' : '') + '" data-mid="' + esc(m.id) + '">' +
+        '<div class="nb-msg-avatar">' + UI.avatarHtml(author, 30, null) + '</div>' +
         '<div class="nb-msg-body">' +
-          (!out && !grouped ? '<div class="nb-msg-author">' + esc(f.name) + '</div>' : '') +
+          (showAuthor ? '<div class="nb-msg-author">' + esc(author.name || 'Участник') + '</div>' : '') +
           bubble(m, f) +
           '<div class="nb-msg-foot"><span>' + esc(UI.timeShort(m.at)) + '</span>' + (out ? tick(m.status) : '') + '</div>' +
         '</div>' +
@@ -133,7 +167,7 @@
   function renderTyping(f) {
     const line = UI.$('#typing-line');
     if (!line) return;
-    const until = UI.state.typing[f.id];
+    const until = f && UI.state.typing[f.id];
     line.textContent = until && until > Date.now() ? f.name + ' печатает…' : '';
   }
 
@@ -143,19 +177,23 @@
 
   async function sendText() {
     const f = friend();
+    const group = activeGroup();
     const input = UI.$('#composer-input');
-    if (!f || !input) return;
+    if ((!f && !group) || !input) return;
+    if (group && !canPost(group)) { UI.toast('В канале пишут только владелец и администраторы', 'info'); return; }
     const text = input.value.trim();
     if (!text) return;
     const at = Date.now();
     const id = UI.uid('m_');
+    const draftKey = group ? 'g:' + group.id : 'f:' + f.id;
     const message = {
       id, from: Store.identity.id, at, kind: 'text', text,
-      status: stateOnline() ? 'sending' : 'sending', dir: 'out'
+      status: 'sending', dir: 'out', kv: group ? group.keyVersion : undefined
     };
-    Store.addMessage(f.id, message);
+    if (group) Store.addGroupMessage(group.id, message);
+    else Store.addMessage(f.id, message);
     input.value = '';
-    UI.state.drafts[f.id] = '';
+    UI.state.drafts[draftKey] = '';
     UI.autoGrow(input);
     UI.updateSendButton();
     UI.renderSide();
@@ -164,13 +202,22 @@
     if (list) list.scrollTop = list.scrollHeight;
 
     try {
-      const key = await keyFor(f);
-      const sealed = await P.sealText(key, { text, at });
-      const envelope = { v: 1, id, from: Store.identity.id, at, kind: 'text', sealed };
-      await Net.sendMessage(f.id, envelope, { friendId: f.id, msgId: id });
+      if (group) {
+        const key = global.NebulaGroups.keyFor(group, group.keyVersion);
+        const sealed = await P.sealGroup(key, { text, at });
+        const envelope = { v: 1, id, gid: group.id, from: Store.identity.id, at, kv: group.keyVersion, kind: 'text', sealed };
+        await fanout(group, envelope, id);
+        if (!Net.connected) Store.updateGroupMessage(group.id, id, { status: 'sending' });
+      } else {
+        const key = await keyFor(f);
+        const sealed = await P.sealText(key, { text, at });
+        const envelope = { v: 1, id, from: Store.identity.id, at, kind: 'text', sealed };
+        await Net.sendMessage(f.id, envelope, { friendId: f.id, msgId: id });
+      }
     } catch (err) {
       console.error('[chat] отправка', err);
-      Store.updateMessage(f.id, id, { status: 'failed' });
+      if (group) Store.updateGroupMessage(group.id, id, { status: 'failed' });
+      else Store.updateMessage(f.id, id, { status: 'failed' });
       renderMessages();
       UI.toast('Не удалось отправить сообщение', 'error');
     }
@@ -208,7 +255,9 @@
 
   async function sendFiles(files) {
     const f = friend();
-    if (!f || !files || !files.length) return;
+    const group = activeGroup();
+    if ((!f && !group) || !files || !files.length) return;
+    if (group && !canPost(group)) { UI.toast('В канале пишут только владелец и администраторы', 'info'); return; }
     for (const original of files.slice(0, 6)) {
       let file = original;
       if (/^image\//.test(file.type)) {
@@ -225,7 +274,8 @@
 
   async function sendBlob(blob, kind, extraMeta) {
     const f = friend();
-    if (!f) return;
+    const group = activeGroup();
+    if (!f && !group) return;
     const mid = UI.uid('a_');
     const at = Date.now();
     const meta = {
@@ -236,9 +286,10 @@
     };
     const message = {
       id: mid, from: Store.identity.id, at, kind, text: '', meta,
-      attachmentId: mid, status: 'sending', dir: 'out'
+      attachmentId: mid, status: 'sending', dir: 'out', kv: group ? group.keyVersion : undefined
     };
-    Store.addMessage(f.id, message);
+    if (group) Store.addGroupMessage(group.id, message);
+    else Store.addMessage(f.id, message);
     await Store.putAttachment(mid, blob);
     attachments.delete(mid);
     UI.renderSide();
@@ -247,14 +298,15 @@
     if (list) list.scrollTop = list.scrollHeight;
 
     if (!Net.connected) {
-      Store.updateMessage(f.id, mid, { status: 'failed' });
+      if (group) Store.updateGroupMessage(group.id, mid, { status: 'failed' });
+      else Store.updateMessage(f.id, mid, { status: 'failed' });
       renderMessages();
       UI.toast('Нет связи с relay. Вложение останется в чате — отправьте его, когда появится сеть.', 'error');
       return;
     }
 
     try {
-      const key = await keyFor(f);
+      const key = group ? await groupKey(group, group.keyVersion) : await keyFor(f);
       const buffer = await blob.arrayBuffer();
       const sealed = await P.sealBody(key, buffer);
       const sealedMeta = await P.sealMeta(key, meta);
@@ -272,24 +324,40 @@
           total,
           iv: sealed.iv,
           part: sealed.ct.slice(index * CHUNK, (index + 1) * CHUNK),
-          meta: sealedMeta
+          meta: sealedMeta,
+          gid: group ? group.id : undefined,
+          kv: group ? group.keyVersion : undefined
         };
-        await Net.sendMessage(f.id, envelope, { friendId: f.id, msgId: mid });
+        if (group) await fanout(group, envelope, mid);
+        else await Net.sendMessage(f.id, envelope, { friendId: f.id, msgId: mid });
       }
     } catch (err) {
       console.error('[chat] вложение', err);
-      Store.updateMessage(f.id, mid, { status: 'failed' });
+      if (group) Store.updateGroupMessage(group.id, mid, { status: 'failed' });
+      else Store.updateMessage(f.id, mid, { status: 'failed' });
       renderMessages();
       UI.toast('Не удалось отправить вложение', 'error');
     }
   }
 
   async function receiveChunk(env) {
-    const f = Store.getFriend(env.from);
-    if (!f || !f.pub) return null;
+    let f = null;
+    let group = null;
+    let key = null;
+    if (env.gid) {
+      group = Store.getGroup(env.gid);
+      if (!group) return null;
+      const raw = global.NebulaGroups.keyFor(group, env.kv);
+      if (!raw) return null;
+      try { key = await P.importGroupKey(raw); } catch (e) { return null; }
+    } else {
+      f = Store.getFriend(env.from);
+      if (!f || !f.pub) return null;
+      key = await keyFor(f);
+    }
     let transfer = transfers.get(env.mid);
     if (!transfer) {
-      transfer = { parts: [], total: Number(env.total) || 0, metaSealed: env.meta, at: env.at, type: env.type, iv: env.iv };
+      transfer = { parts: [], total: Number(env.total) || 0, metaSealed: env.meta, at: env.at, type: env.type, iv: env.iv, gid: env.gid || '' };
       transfers.set(env.mid, transfer);
     }
     transfer.parts[Number(env.index) || 0] = env.part;
@@ -302,13 +370,12 @@
     const ct = transfer.parts.join('');
     transfers.delete(env.mid);
     try {
-      const key = await keyFor(f);
       const plain = await P.openBody(key, { iv: transfer.iv, ct });
       const meta = transfer.metaSealed ? await P.openMeta(key, transfer.metaSealed) : {};
       const blob = new Blob([plain], { type: meta.mime || 'application/octet-stream' });
       await Store.putAttachment(env.mid, blob);
       attachments.delete(env.mid);
-      return { mid: env.mid, meta, at: transfer.at, type: transfer.type || 'file' };
+      return { mid: env.mid, meta, at: transfer.at, type: transfer.type || 'file', gid: transfer.gid, from: env.from };
     } catch (err) {
       console.warn('[chat] не удалось расшифровать вложение', err && err.message);
       return null;
@@ -364,38 +431,57 @@
       const found = Store.chats[friendId].find((m) => (m.attachmentId || m.id) === id);
       if (found) return found;
     }
+    for (const groupId of Object.keys(Store.groupChats)) {
+      const found = Store.groupChats[groupId].find((m) => (m.attachmentId || m.id) === id);
+      if (found) return found;
+    }
     return null;
   }
 
   async function retry(id) {
     const f = friend();
-    if (!f) return;
-    const message = Store.messages(f.id).find((m) => m.id === id);
+    const group = activeGroup();
+    if (!f && !group) return;
+    const message = group
+      ? Store.groupMessages(group.id).find((m) => m.id === id)
+      : Store.messages(f.id).find((m) => m.id === id);
     if (!message) return;
     if (!Net.connected) { UI.toast('Нет связи с relay', 'error'); return; }
-    Store.updateMessage(f.id, id, { status: 'sending' });
+    if (group) Store.updateGroupMessage(group.id, id, { status: 'sending' });
+    else Store.updateMessage(f.id, id, { status: 'sending' });
     renderMessages();
     try {
-      const key = await keyFor(f);
       if (message.kind === 'text') {
-        const sealed = await P.sealText(key, { text: message.text, at: message.at });
-        await Net.sendMessage(f.id, { v: 1, id, from: Store.identity.id, at: message.at, kind: 'text', sealed }, { friendId: f.id, msgId: id });
+        if (group) {
+          const raw = global.NebulaGroups.keyFor(group, group.keyVersion);
+          const sealed = await P.sealGroup(raw, { text: message.text, at: message.at });
+          await fanout(group, { v: 1, id, gid: group.id, from: Store.identity.id, at: message.at, kv: group.keyVersion, kind: 'text', sealed }, id);
+        } else {
+          const key = await keyFor(f);
+          const sealed = await P.sealText(key, { text: message.text, at: message.at });
+          await Net.sendMessage(f.id, { v: 1, id, from: Store.identity.id, at: message.at, kind: 'text', sealed }, { friendId: f.id, msgId: id });
+        }
       } else {
         const blob = await Store.getAttachment(message.attachmentId || id);
         if (!blob) throw new Error('нет файла');
+        const key = group ? await groupKey(group, group.keyVersion) : await keyFor(f);
         const sealed = await P.sealBody(key, await blob.arrayBuffer());
         const sealedMeta = await P.sealMeta(key, message.meta || {});
         const total = Math.max(1, Math.ceil(sealed.ct.length / CHUNK));
         for (let index = 0; index < total; index += 1) {
-          await Net.sendMessage(f.id, {
+          const envelope = {
             v: 1, id: id + '.' + index, mid: id, from: Store.identity.id, at: message.at,
             kind: 'file', type: message.kind, index, total, iv: sealed.iv,
-            part: sealed.ct.slice(index * CHUNK, (index + 1) * CHUNK), meta: sealedMeta
-          }, { friendId: f.id, msgId: id });
+            part: sealed.ct.slice(index * CHUNK, (index + 1) * CHUNK), meta: sealedMeta,
+            gid: group ? group.id : undefined, kv: group ? group.keyVersion : undefined
+          };
+          if (group) await fanout(group, envelope, id);
+          else await Net.sendMessage(f.id, envelope, { friendId: f.id, msgId: id });
         }
       }
     } catch (err) {
-      Store.updateMessage(f.id, id, { status: 'failed' });
+      if (group) Store.updateGroupMessage(group.id, id, { status: 'failed' });
+      else Store.updateMessage(f.id, id, { status: 'failed' });
       renderMessages();
       UI.toast('Повторить не удалось', 'error');
     }

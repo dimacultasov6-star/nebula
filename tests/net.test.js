@@ -103,6 +103,49 @@ async function main() {
   created.emit('message', 'nebula/v1/u/' + friend + '/s', Buffer.from(JSON.stringify({ online: true })));
   check('presence друга разобран', presence && presence.id === friend && presence.data.online === true);
 
+  console.log('net: группы и каталог');
+  created.subscribed.length = 0;
+  Net.syncGroups([{ id: 'grp1', role: 'owner' }, { id: 'grp2', role: 'member' }]);
+  check('админ подписан на заявки группы', created.subscribed.some((s) => s.topics.includes('nebula/v1/g/grp1/j/+')));
+  check('участник не подписан на заявки', !created.subscribed.some((s) => s.topics.includes('nebula/v1/g/grp2/j/+')));
+
+  created.published.length = 0;
+  await Net.sendGroupPackage(friend, { v: 1, gid: 'grp1', rev: 3, t: 'group', sealed: {} });
+  const groupPublish = created.published.find((p) => p.topic === 'nebula/v1/u/' + friend + '/g/grp1.3.group');
+  check('состояние группы уходит адресату', !!groupPublish);
+  check('состояние группы retained qos1', groupPublish && groupPublish.opts.retain === true && groupPublish.opts.qos === 1);
+
+  await Net.sendJoinRequest('grp1', { id: 'jr1', from: identity.id });
+  const joinPublish = created.published.find((p) => p.topic === 'nebula/v1/g/grp1/j/jr1');
+  check('заявка в группу уходит в топик группы', !!joinPublish && joinPublish.opts.retain === true);
+
+  await Net.publishCatalog({ id: 'grp1', type: 'group', name: 'Тест', owner: identity.id, ownerName: 'Я', members: [1, 2] });
+  const catalogPublish = created.published.find((p) => p.topic === 'nebula/v1/c/grp1');
+  check('каталог публикуется retained', !!catalogPublish && catalogPublish.opts.retain === true);
+  check('каталог содержит метаданные', catalogPublish && JSON.parse(catalogPublish.payload).name === 'Тест');
+
+  let packaged = null;
+  Net.handlers.onGroupPackage = (data, topic) => { packaged = { data, topic }; };
+  created.emit('message', 'nebula/v1/u/' + identity.id + '/g/pkg1', Buffer.from(JSON.stringify({ gid: 'grp9', t: 'group' })));
+  check('входящий пакет группы разобран', packaged && packaged.data.gid === 'grp9');
+
+  let joinRequest = null;
+  Net.handlers.onJoinRequest = (data, topic, gid, reqId) => { joinRequest = { gid, reqId }; };
+  created.emit('message', 'nebula/v1/g/grp1/j/jr2', Buffer.from(JSON.stringify({ id: 'jr2' })));
+  check('входящая заявка в группу разобрана', joinRequest && joinRequest.gid === 'grp1' && joinRequest.reqId === 'jr2');
+
+  let catalogItem = null;
+  let catalogDone = null;
+  Net.handlers.onCatalog = (data, gid) => { catalogItem = { data, gid }; };
+  Net.handlers.onCatalogDone = (items) => { catalogDone = items; };
+  created.emit('message', 'nebula/v1/c/grp7', Buffer.from(JSON.stringify({ id: 'grp7', name: 'Каталог' })));
+  check('публичная запись каталога разобрана', catalogItem && catalogItem.gid === 'grp7' && catalogItem.data.name === 'Каталог');
+  check('каталог кэшируется в транспорте', Net.catalog.get('grp7') && Net.catalog.get('grp7').name === 'Каталог');
+
+  created.published.length = 0;
+  await Net.clearCatalog('grp1');
+  check('запись каталога снимается пустым retained-пакетом', created.published.some((p) => p.topic === 'nebula/v1/c/grp1' && p.payload === ''));
+
   console.log('net: очистка retained');
   created.published.length = 0;
   Net.clearRetained('nebula/v1/u/' + identity.id + '/m/msg9');

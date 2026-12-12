@@ -15,7 +15,10 @@
     chats: PREFIX + 'chats',
     settings: PREFIX + 'settings',
     blocked: PREFIX + 'blocked',
-    outbox: PREFIX + 'outbox'
+    outbox: PREFIX + 'outbox',
+    groups: PREFIX + 'groups',
+    groupChats: PREFIX + 'groupChats',
+    joinPending: PREFIX + 'joinPending'
   };
 
   const MAX_MESSAGES = 800;
@@ -99,6 +102,9 @@
     settings: { ...DEFAULT_SETTINGS },
     blocked: [],
     outbox: [],
+    groups: [],
+    groupChats: {},
+    joinPending: [],
 
     load() {
       this.identity = readJson(KEYS.identity, null);
@@ -111,6 +117,16 @@
       this.settings = { ...DEFAULT_SETTINGS, ...readJson(KEYS.settings, {}) };
       this.blocked = readJson(KEYS.blocked, []);
       this.outbox = readJson(KEYS.outbox, []);
+      this.groups = readJson(KEYS.groups, []);
+      if (!Array.isArray(this.groups)) this.groups = [];
+      this.groups.forEach((g) => {
+        if (!Array.isArray(g.members)) g.members = [];
+        if (!Array.isArray(g.keys)) g.keys = [];
+        if (!Array.isArray(g.joinRequests)) g.joinRequests = [];
+      });
+      this.groupChats = readJson(KEYS.groupChats, {});
+      this.joinPending = readJson(KEYS.joinPending, []);
+      if (!Array.isArray(this.joinPending)) this.joinPending = [];
       return this;
     },
 
@@ -200,6 +216,156 @@
       this.saveChats();
     },
 
+    /* ── Группы и каналы ─────────────────────────────────────── */
+
+    saveGroups() {
+      writeJson(KEYS.groups, this.groups);
+    },
+
+    saveGroupChats() {
+      writeJson(KEYS.groupChats, this.groupChats);
+    },
+
+    saveJoinPending() {
+      writeJson(KEYS.joinPending, this.joinPending.slice(-60));
+    },
+
+    getGroup(id) {
+      return this.groups.find((g) => g.id === id) || null;
+    },
+
+    addGroup(group) {
+      if (!group || !group.id) return null;
+      const existing = this.getGroup(group.id);
+      if (existing) {
+        Object.assign(existing, group, { id: existing.id });
+        this.saveGroups();
+        return existing;
+      }
+      const record = {
+        type: 'group',
+        name: 'Группа',
+        about: '',
+        avatar: '',
+        color: '',
+        owner: '',
+        role: 'member',
+        members: [],
+        keys: [],
+        keyVersion: 1,
+        rev: 1,
+        catalog: false,
+        joinRequests: [],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        unread: 0,
+        lastMessage: null,
+        ...group
+      };
+      this.groups.unshift(record);
+      this.saveGroups();
+      return record;
+    },
+
+    updateGroup(id, patch) {
+      const group = this.getGroup(id);
+      if (!group) return null;
+      Object.assign(group, patch);
+      group.updatedAt = Date.now();
+      this.saveGroups();
+      return group;
+    },
+
+    removeGroup(id) {
+      this.groups = this.groups.filter((g) => g.id !== id);
+      delete this.groupChats[id];
+      this.joinPending = this.joinPending.filter((gid) => gid !== id);
+      this.saveGroups();
+      this.saveGroupChats();
+      this.saveJoinPending();
+    },
+
+    groupMessages(groupId) {
+      if (!this.groupChats[groupId]) this.groupChats[groupId] = [];
+      return this.groupChats[groupId];
+    },
+
+    addGroupMessage(groupId, message) {
+      const list = this.groupMessages(groupId);
+      const index = list.findIndex((m) => m.id === message.id);
+      if (index >= 0) {
+        list[index] = { ...list[index], ...message };
+      } else {
+        list.push(message);
+        list.sort((a, b) => (a.at || 0) - (b.at || 0));
+        if (list.length > MAX_MESSAGES) list.splice(0, list.length - MAX_MESSAGES);
+      }
+      this.saveGroupChats();
+      const group = this.getGroup(groupId);
+      if (group) {
+        const last = list[list.length - 1];
+        if (last && (!group.lastMessage || (last.at || 0) >= (group.lastMessage.at || 0))) {
+          group.lastMessage = {
+            at: last.at,
+            kind: last.kind,
+            text: last.text || (last.kind === 'voice' ? 'Голосовое сообщение' : last.kind === 'image' ? 'Изображение' : last.kind === 'file' ? 'Файл' : ''),
+            from: last.from || ''
+          };
+          this.saveGroups();
+        }
+      }
+      return message;
+    },
+
+    updateGroupMessage(groupId, messageId, patch) {
+      const list = this.groupMessages(groupId);
+      const item = list.find((m) => typeof m.id === 'string' && (m.id === messageId || m.id.startsWith(messageId + '.')));
+      if (!item) return null;
+      Object.assign(item, patch);
+      this.saveGroupChats();
+      return item;
+    },
+
+    markGroupRead(groupId) {
+      const group = this.getGroup(groupId);
+      if (group && group.unread) {
+        group.unread = 0;
+        this.saveGroups();
+      }
+    },
+
+    incGroupUnread(groupId) {
+      const group = this.getGroup(groupId);
+      if (!group) return;
+      group.unread = (group.unread || 0) + 1;
+      this.saveGroups();
+    },
+
+    clearGroupChat(groupId) {
+      this.groupChats[groupId] = [];
+      const group = this.getGroup(groupId);
+      if (group) {
+        group.lastMessage = null;
+        group.unread = 0;
+        this.saveGroups();
+      }
+      this.saveGroupChats();
+    },
+
+    isJoinPending(groupId) {
+      return this.joinPending.includes(groupId);
+    },
+
+    addJoinPending(groupId) {
+      if (!this.joinPending.includes(groupId)) this.joinPending.push(groupId);
+      this.saveJoinPending();
+    },
+
+    removeJoinPending(groupId) {
+      this.joinPending = this.joinPending.filter((gid) => gid !== groupId);
+      this.saveJoinPending();
+    },
+
     isBlocked(id) {
       return this.blocked.includes(id);
     },
@@ -271,7 +437,15 @@
     },
 
     unreadTotal() {
+      return this.friendsUnreadTotal() + this.groupsUnreadTotal();
+    },
+
+    friendsUnreadTotal() {
       return this.friends.reduce((sum, f) => sum + (f.unread || 0), 0);
+    },
+
+    groupsUnreadTotal() {
+      return this.groups.reduce((sum, g) => sum + (g.unread || 0), 0);
     },
 
     clearChat(friendId) {
@@ -348,6 +522,9 @@
       this.settings = { ...DEFAULT_SETTINGS };
       this.blocked = [];
       this.outbox = [];
+      this.groups = [];
+      this.groupChats = {};
+      this.joinPending = [];
     }
   };
 

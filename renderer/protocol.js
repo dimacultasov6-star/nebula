@@ -16,6 +16,7 @@
   const AAD_TEXT = enc.encode('nebula|v1|text');
   const AAD_META = enc.encode('nebula|v1|meta');
   const AAD_BODY = enc.encode('nebula|v1|body');
+  const AAD_GROUP = enc.encode('nebula|v1|group');
 
   function bytesToBase32(bytes) {
     let value = 0;
@@ -231,8 +232,39 @@
     return (await openBytes(key, sealed, AAD_BODY)).buffer;
   }
 
+  /* Групповой ключ — случайные 256 бит, общий для всех участников.
+     Хранится локально в base64url и раздаётся участникам запечатанным
+     их личным ECDH-ключом. */
+
+  function newGroupKey() {
+    return b64url(randomBytes(32));
+  }
+
+  const groupKeyCache = new Map();
+
+  async function importGroupKey(keyB64) {
+    const text = String(keyB64 || '');
+    if (!text) throw new Error('Нет группового ключа');
+    if (groupKeyCache.has(text)) return groupKeyCache.get(text);
+    const raw = unb64url(text);
+    if (raw.length !== 32) throw new Error('Групповой ключ повреждён');
+    const key = await subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    groupKeyCache.set(text, key);
+    return key;
+  }
+
+  async function sealGroup(keyB64, value) {
+    return sealBytes(await importGroupKey(keyB64), enc.encode(JSON.stringify(value)), AAD_GROUP);
+  }
+
+  async function openGroup(keyB64, sealed) {
+    const bytes = await openBytes(await importGroupKey(keyB64), sealed, AAD_GROUP);
+    return JSON.parse(dec.decode(bytes));
+  }
+
   function clearKeyCache() {
     keyCache.clear();
+    groupKeyCache.clear();
   }
 
   global.NebulaProtocol = {
@@ -251,6 +283,10 @@
     openMeta,
     sealBody,
     openBody,
+    newGroupKey,
+    importGroupKey,
+    sealGroup,
+    openGroup,
     b64,
     unb64,
     b64url,

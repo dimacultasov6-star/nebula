@@ -70,6 +70,37 @@ async function main() {
   }
   check('чужой ключ не расшифровывает', wrongKey);
 
+  console.log('protocol: групповой ключ');
+  const groupKey = P.newGroupKey();
+  check('групповой ключ — 32 байта base64url', P.unb64url(groupKey).length === 32, groupKey);
+  const groupData = { text: 'Всем привет', at: Date.now() };
+  const sealedGroup = await P.sealGroup(groupKey, groupData);
+  check('групповое сообщение расшифровывается', (await P.openGroup(groupKey, sealedGroup)).text === groupData.text);
+
+  let groupTamper = false;
+  try {
+    await P.openGroup(groupKey, { iv: sealedGroup.iv, ct: sealedGroup.ct.slice(0, -4) + 'AAAA' });
+  } catch (e) {
+    groupTamper = true;
+  }
+  check('подмена группового шифротекста обнаруживается', groupTamper);
+
+  let groupWrongKey = false;
+  try {
+    await P.openGroup(P.newGroupKey(), sealedGroup);
+  } catch (e) {
+    groupWrongKey = true;
+  }
+  check('другой групповой ключ не расшифровывает', groupWrongKey);
+
+  let groupAad = false;
+  try {
+    await P.openText(await P.importGroupKey(groupKey), sealedGroup);
+  } catch (e) {
+    groupAad = true;
+  }
+  check('групповой AAD не совместим с личным', groupAad);
+
   if (failed) {
     console.error('\n' + failed + ' проверок провалилось');
     process.exitCode = 1;

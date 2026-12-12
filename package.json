@@ -1,14 +1,14 @@
 {
   "name": "nebula",
   "productName": "Nebula",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Nebula — P2P-мессенджер для своих: друзья по коду, E2E-шифрование, сообщения через публичный relay",
   "main": "main.js",
   "author": "dima",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node tests/protocol.test.js && node tests/net.test.js",
+    "test": "node tests/protocol.test.js && node tests/net.test.js && node tests/groups.test.js",
     "dist": "electron-builder --win portable nsis",
     "dist:portable": "electron-builder --win portable",
     "dist:installer": "electron-builder --win nsis"

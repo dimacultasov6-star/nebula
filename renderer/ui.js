@@ -40,7 +40,11 @@
     info: '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 11v6M12 7.4v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
     alert: '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 3 22 20H2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 9.5v5M12 17.2v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
     logout: '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    eye: '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>'
+    eye: '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+    channel: '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M9.5 3.5 7.5 20.5M16.5 3.5l-2 17M4 8.5h16.5M3.5 15.5H20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+    compass: '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m15.5 8.5-2 5-5 2 2-5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+    crown: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 8.5 8 12l4-6 4 6 4-3.5-1.4 9H5.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+    leave: '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M10 4H5v16h5M14 8l4 4-4 4M9 12h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
   };
 
   const state = {
@@ -49,6 +53,7 @@
     step: 0,
     draft: { name: '', color: PALETTE[0], avatar: '' },
     tab: 'chats',
+    activeType: 'friend',
     activeId: null,
     search: '',
     relay: { state: 'offline', relayName: '', relayIndex: 0, detail: '' },
@@ -58,6 +63,7 @@
     drafts: {},
     unreadTotal: 0,
     lastMessageAt: 0,
+    catalog: { items: [], loading: false, at: 0 },
     online: typeof navigator === 'undefined' ? true : navigator.onLine !== false
   };
 
@@ -179,12 +185,21 @@
   }
 
   function activeFriend() {
-    return state.activeId ? Store.getFriend(state.activeId) : null;
+    return state.activeType === 'friend' && state.activeId ? Store.getFriend(state.activeId) : null;
+  }
+
+  function activeGroup() {
+    return state.activeType === 'group' && state.activeId ? Store.getGroup(state.activeId) : null;
+  }
+
+  function convKey() {
+    return state.activeType === 'group' ? 'g:' + state.activeId : 'f:' + state.activeId;
   }
 
   function openChat(id, options) {
     const friend = Store.getFriend(id);
     if (!friend) return;
+    state.activeType = 'friend';
     state.activeId = id;
     state.tab = 'chats';
     if (global.innerWidth <= 760) document.body.classList.add('nb-mobile-chat');
@@ -197,6 +212,36 @@
     if (options && options.focus) {
       setTimeout(() => { const input = $('#composer-input'); if (input) input.focus(); }, 80);
     }
+  }
+
+  function openGroup(id) {
+    const group = Store.getGroup(id);
+    if (!group) return;
+    state.activeType = 'group';
+    state.activeId = id;
+    state.tab = group.type === 'channel' ? 'channels' : 'groups';
+    if (global.innerWidth <= 760) document.body.classList.add('nb-mobile-chat');
+    if (group.unread) Store.markGroupRead(id);
+    state.unreadTotal = Store.unreadTotal();
+    updateTitle();
+    renderSide();
+    renderMain();
+    markGroupRead(id);
+    renderSide();
+  }
+
+  function markGroupRead(groupId) {
+    const group = Store.getGroup(groupId);
+    if (!group) return;
+    const list = Store.groupMessages(groupId);
+    if (list.some((m) => m.dir === 'in' && m.status !== 'read')) {
+      list.forEach((m) => { if (m.dir === 'in') m.status = 'read'; });
+      Store.saveGroupChats();
+    }
+    if (group.unread) Store.markGroupRead(groupId);
+    state.unreadTotal = Store.unreadTotal();
+    updateTitle();
+    renderSide();
   }
 
   function closeChat() {
@@ -281,23 +326,44 @@
       if (am || bm) return bm - am;
       return String(a.name || '').localeCompare(String(b.name || ''), 'ru');
     });
+    const groups = Store.groups.slice()
+      .filter((g) => (state.tab === 'channels' ? g.type === 'channel' : state.tab === 'groups' ? g.type !== 'channel' : true))
+      .sort((a, b) => {
+        const am = a.lastMessage ? a.lastMessage.at || 0 : a.updatedAt || 0;
+        const bm = b.lastMessage ? b.lastMessage.at || 0 : b.updatedAt || 0;
+        return bm - am;
+      });
+
     const filtered = state.search
-      ? friends.filter((f) => String(f.name || '').toLowerCase().includes(state.search.toLowerCase()))
-      : friends;
+      ? (state.tab === 'groups' || state.tab === 'channels'
+        ? groups.filter((g) => String(g.name || '').toLowerCase().includes(state.search.toLowerCase()))
+        : friends.filter((f) => String(f.name || '').toLowerCase().includes(state.search.toLowerCase())))
+      : (state.tab === 'groups' || state.tab === 'channels' ? groups : friends);
 
     const relayClass = state.relay.state === 'online' ? 'online' : state.relay.state === 'connecting' ? 'connecting' : 'offline';
     const relayLabel = !state.online ? 'Нет интернета' : state.relay.state === 'online' ? (state.relay.relayName || 'Relay') : state.relay.state === 'connecting' ? 'Подключение…' : 'Relay недоступен';
 
+    const friendUnread = Store.friendsUnreadTotal();
+    const groupUnread = Store.groups.filter((g) => g.type !== 'channel').reduce((n, g) => n + (g.unread || 0) + (g.joinRequests ? g.joinRequests.length : 0), 0);
+    const channelUnread = Store.groups.filter((g) => g.type === 'channel').reduce((n, g) => n + (g.unread || 0) + (g.joinRequests ? g.joinRequests.length : 0), 0);
+
     let listHtml = '';
     if (state.tab === 'requests') {
       listHtml = renderRequests(incoming, outgoing);
+    } else if (state.tab === 'groups' || state.tab === 'channels') {
+      if (!filtered.length) {
+        listHtml = '<div class="nb-empty-list"><b>' + (state.search ? 'Ничего не найдено' : state.tab === 'channels' ? 'Каналов пока нет' : 'Групп пока нет') + '</b>' +
+          (state.search ? 'Попробуйте другое название.' : (state.tab === 'channels' ? 'Создайте канал или найдите его в каталоге.' : 'Создайте группу или найдите её в каталоге.')) + '</div>';
+      } else {
+        listHtml = filtered.map(groupItem).join('');
+      }
     } else if (!filtered.length) {
       listHtml =
         '<div class="nb-empty-list"><b>' + (state.search ? 'Ничего не найдено' : 'Пока никого нет') + '</b>' +
         (state.search ? 'Попробуйте другое имя.' : 'Добавьте друга по его коду — и начните личную переписку.') + '</div>';
     } else {
       listHtml = filtered.map((friend) => {
-        const active = friend.id === state.activeId;
+        const active = state.activeType === 'friend' && friend.id === state.activeId;
         const typing = state.typing[friend.id] && state.typing[friend.id] > Date.now();
         const last = friend.lastMessage;
         const text = typing ? 'печатает…' : last
@@ -318,6 +384,8 @@
       }).join('');
     }
 
+    const searchPlaceholder = state.tab === 'groups' ? 'Поиск групп' : state.tab === 'channels' ? 'Поиск каналов' : state.tab === 'requests' ? 'Поиск заявок' : 'Поиск друзей';
+
     side.innerHTML =
       '<div class="nb-side-head">' +
         '<div class="nb-brand"><span class="nb-logo">' + ICONS.logo + '</span>' +
@@ -331,11 +399,15 @@
         '<span class="icon-btn" title="Профиль">' + ICONS.eye + '</span>' +
       '</div>' +
       '<div class="nb-side-search">' + ICONS.search +
-        '<input id="friend-search" type="text" placeholder="Поиск друзей" value="' + esc(state.search) + '" autocomplete="off">' +
+        '<input id="friend-search" type="text" placeholder="' + esc(searchPlaceholder) + '" value="' + esc(state.search) + '" autocomplete="off">' +
         '<kbd>Ctrl K</kbd></div>' +
-      '<div class="nb-tabs">' +
+      '<div class="nb-tabs nb-tabs-4">' +
         '<button class="nb-tab' + (state.tab === 'chats' ? ' active' : '') + '" data-action="tab" data-tab="chats">Чаты' +
-          (unread ? '<span class="nb-tab-count">' + (unread > 99 ? '99+' : unread) + '</span>' : '') + '</button>' +
+          (friendUnread ? '<span class="nb-tab-count">' + (friendUnread > 99 ? '99+' : friendUnread) + '</span>' : '') + '</button>' +
+        '<button class="nb-tab' + (state.tab === 'groups' ? ' active' : '') + '" data-action="tab" data-tab="groups">Группы' +
+          (groupUnread ? '<span class="nb-tab-count">' + (groupUnread > 99 ? '99+' : groupUnread) + '</span>' : '') + '</button>' +
+        '<button class="nb-tab' + (state.tab === 'channels' ? ' active' : '') + '" data-action="tab" data-tab="channels">Каналы' +
+          (channelUnread ? '<span class="nb-tab-count">' + (channelUnread > 99 ? '99+' : channelUnread) + '</span>' : '') + '</button>' +
         '<button class="nb-tab' + (state.tab === 'requests' ? ' active' : '') + '" data-action="tab" data-tab="requests">Заявки' +
           (incoming.length ? '<span class="nb-tab-count">' + incoming.length + '</span>' : '') + '</button>' +
       '</div>' +
@@ -343,7 +415,8 @@
       '<div class="nb-side-foot">' +
         '<button class="nb-relay ' + relayClass + '" data-action="open-settings" data-focus="relay" title="' + esc(state.relay.detail || relayLabel) + '">' +
           '<span class="nb-relay-dot"></span><b>' + esc(relayLabel) + '</b></button>' +
-        '<button class="nb-add-btn" data-action="open-add" title="Добавить друга">' + ICONS.plus + '</button>' +
+        '<button class="icon-btn nb-catalog-btn" data-action="open-catalog" title="Публичный каталог">' + ICONS.compass + '</button>' +
+        '<button class="nb-add-btn" data-action="open-new" title="Создать или добавить">' + ICONS.plus + '</button>' +
       '</div>';
 
     const search = $('#friend-search');
@@ -357,6 +430,32 @@
         const sc = $('#side-scroll'); if (sc) sc.scrollTop = scrollTop;
       });
     }
+  }
+
+  function groupItem(group) {
+    const active = state.activeType === 'group' && group.id === state.activeId;
+    const last = group.lastMessage;
+    let text = last
+      ? (last.kind === 'image' ? 'Изображение' : last.kind === 'file' ? 'Файл' : last.kind === 'voice' ? 'Голосовое сообщение' : (last.text || ''))
+      : (group.type === 'channel' ? 'Канал' : 'Группа');
+    if (last && last.from && last.from !== myId()) {
+      const author = global.NebulaGroups.memberById(group, last.from);
+      if (author) text = author.name + ': ' + text;
+    }
+    const requests = (group.joinRequests || []).length;
+    const isChannel = group.type === 'channel';
+    return '<button class="nb-friend nb-group-item' + (active ? ' active' : '') + (group.unread ? ' unread' : '') + '" data-action="open-group" data-id="' + esc(group.id) + '">' +
+      '<span class="nb-group-avatar-wrap">' + avatarHtml({ name: group.name, avatar: group.avatar, color: group.color, id: group.id }, 42, null) +
+        '<span class="nb-group-kind">' + (isChannel ? ICONS.channel : ICONS.users) + '</span></span>' +
+      '<span class="nb-friend-main">' +
+        '<span class="nb-friend-top"><span class="nb-friend-name">' + esc(group.name) + '</span>' +
+          '<span class="nb-friend-time">' + esc(last ? timeShort(last.at) : '') + '</span></span>' +
+        '<span class="nb-friend-bottom"><span class="nb-friend-last">' + esc(text) + '</span>' +
+          (requests ? '<span class="nb-friend-badge">' + requests + ' заявк' + (requests === 1 ? 'а' : requests < 5 ? 'и' : '') + '</span>' : '') +
+          (group.unread ? '<span class="nb-unread">' + (group.unread > 99 ? '99+' : group.unread) + '</span>' : '') +
+        '</span>' +
+      '</span>' +
+    '</button>';
   }
 
   function renderRequests(incoming, outgoing) {
@@ -390,6 +489,13 @@
   function renderMain() {
     const view = $('#view');
     if (!view) return;
+    const group = activeGroup();
+    if (group) {
+      view.innerHTML = groupShell(group);
+      global.NebulaChat.renderMessages();
+      bindComposer(group);
+      return;
+    }
     const friend = activeFriend();
     if (!friend) {
       view.innerHTML = emptyHero();
@@ -404,11 +510,13 @@
     const code = myCode();
     return '<div class="nb-hero-empty">' +
       '<div class="nb-hero-mark">' + ICONS.logo + '</div>' +
-      '<h1>Личные чаты. Без серверов.</h1>' +
-      '<p>Профиль, ключи и переписка живут только на этом устройстве. Сообщения идут напрямую между вами через публичный relay и шифруются end-to-end.</p>' +
+      '<h1>Личные чаты, группы и каналы.</h1>' +
+      '<p>Профиль, ключи и переписка живут только на этом устройстве. Сообщения идут напрямую между участниками через публичный relay и шифруются end-to-end.</p>' +
       '<div class="nb-hero-actions">' +
         '<button class="btn primary" data-action="open-add">' + ICONS.plus + ' Добавить друга</button>' +
-        '<button class="btn ghost" data-action="open-settings">Настройки</button>' +
+        '<button class="btn ghost" data-action="open-create" data-kind="group">' + ICONS.users + ' Создать группу</button>' +
+        '<button class="btn ghost" data-action="open-create" data-kind="channel">' + ICONS.channel + ' Создать канал</button>' +
+        '<button class="btn ghost" data-action="open-catalog">' + ICONS.compass + ' Каталог</button>' +
       '</div>' +
       '<div class="nb-my-card">' +
         '<div class="nb-my-code"><small>Мой код друга</small><b>' + esc(P.formatCode(code)) + '</b></div>' +
@@ -447,16 +555,67 @@
       '</div>';
   }
 
-  function bindComposer(friend) {
+  function groupShell(group) {
+    const count = (group.members || []).length;
+    const role = global.NebulaGroups.roleOf(group);
+    const roleLabel = role === 'owner' ? 'владелец' : role === 'admin' ? 'администратор' : 'участник';
+    const isChannel = group.type === 'channel';
+    const canPost = !isChannel || global.NebulaGroups.isAdmin(group);
+    const pending = (group.joinRequests || []).length;
+    const head = '<div class="nb-chat-head nb-group-head">' +
+        '<button class="nb-back" data-action="close-chat" title="Назад">' + ICONS.back + '</button>' +
+        avatarHtml({ name: group.name, avatar: group.avatar, color: group.color, id: group.id }, 40, null) +
+        '<div class="nb-chat-title"><b>' + esc(group.name) + '</b>' +
+          '<small class="nb-group-sub"><span class="nb-kind-pill">' + (isChannel ? 'канал' : 'группа') + '</span>' +
+            esc(count + ' ' + plural(count, 'участник', 'участника', 'участников') + ' · ' + roleLabel) + '</small></div>' +
+        '<div class="nb-chat-actions">' +
+          '<button class="icon-btn" data-action="group-members" data-id="' + esc(group.id) + '" title="Участники">' + ICONS.users +
+            (pending ? '<span class="nb-icon-badge">' + pending + '</span>' : '') + '</button>' +
+          '<button class="icon-btn" data-action="group-menu" data-id="' + esc(group.id) + '" title="Настройки">' + ICONS.gear + '</button>' +
+        '</div>' +
+      '</div>';
+
+    const composer = canPost
+      ? '<div class="nb-composer">' +
+          '<div class="nb-record-bar" id="record-bar"><span class="nb-record-dot"></span><span>Запись голосового</span><b id="record-time">0:00</b>' +
+            '<button class="link-btn" data-action="cancel-record">Отменить</button></div>' +
+          '<div class="nb-composer-box">' +
+            '<button class="icon-btn" data-action="pick-file" title="Прикрепить файл">' + ICONS.attach + '</button>' +
+            '<textarea id="composer-input" rows="1" placeholder="' + (isChannel ? 'Опубликовать в «' : 'Написать в «') + esc(group.name) + '»…" maxlength="6000"></textarea>' +
+            '<button class="icon-btn" data-action="record-voice" id="record-btn" title="Голосовое сообщение">' + ICONS.mic + '</button>' +
+            '<button class="nb-send" data-action="send-text" id="send-btn" title="Отправить">' + ICONS.send + '</button>' +
+          '</div>' +
+          '<input type="file" id="file-input" hidden multiple>' +
+        '</div>'
+      : '<div class="nb-readonly-bar">' + ICONS.channel + '<span>В канале публикуют только владелец и администраторы</span></div>';
+
+    return head +
+      '<div class="nb-messages" id="messages"></div>' +
+      '<div class="nb-typing" id="typing-line"></div>' +
+      composer;
+  }
+
+  function plural(n, one, few, many) {
+    const value = Math.abs(Number(n) || 0) % 100;
+    const last = value % 10;
+    if (value > 10 && value < 20) return many;
+    if (last === 1) return one;
+    if (last >= 2 && last <= 4) return few;
+    return many;
+  }
+
+  function bindComposer(conv) {
     const input = $('#composer-input');
     if (!input) return;
-    input.value = state.drafts[friend.id] || '';
+    const key = convKey();
+    const isGroup = state.activeType === 'group';
+    input.value = state.drafts[key] || '';
     autoGrow(input);
     input.addEventListener('input', () => {
-      state.drafts[friend.id] = input.value;
+      state.drafts[key] = input.value;
       autoGrow(input);
       updateSendButton();
-      throttleTyping(friend.id);
+      if (!isGroup) throttleTyping(conv.id);
     });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && Store.settings.sendOnEnter) {
@@ -520,7 +679,7 @@
     main.dataset.bound = '1';
 
     main.addEventListener('dragover', (e) => {
-      if (!activeFriend()) return;
+      if (!activeFriend() && !activeGroup()) return;
       if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
       e.preventDefault();
       $('#drop-hint').classList.add('show');
@@ -532,7 +691,7 @@
     });
     main.addEventListener('drop', (e) => {
       const hint = $('#drop-hint'); if (hint) hint.classList.remove('show');
-      if (!activeFriend()) return;
+      if (!activeFriend() && !activeGroup()) return;
       e.preventDefault();
       const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
       if (files.length) global.NebulaChat.sendFiles(files);
@@ -577,10 +736,10 @@
     global.addEventListener('online', () => { state.online = true; renderNetBanner(); renderSide(); });
     global.addEventListener('offline', () => { state.online = false; renderNetBanner(); renderSide(); });
     global.addEventListener('focus', () => {
-      if (state.activeId) markConversationRead(state.activeId);
+      if (state.activeId) markActiveRead();
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && state.activeId) markConversationRead(state.activeId);
+      if (document.visibilityState === 'visible' && state.activeId) markActiveRead();
     });
 
     global.addEventListener('beforeunload', () => {
@@ -591,6 +750,11 @@
       try {
         if (typeof global.nebula.onNotificationClick === 'function') {
           global.nebula.onNotificationClick((data) => {
+            if (data && data.groupId && Store.getGroup(data.groupId)) {
+              openGroup(data.groupId);
+              if (data.type === 'join') openModal({ type: 'members', id: data.groupId });
+              return;
+            }
             if (data && data.friendId && Store.getFriend(data.friendId)) openChat(data.friendId);
             else global.nebula.show();
           });
@@ -614,9 +778,15 @@
   function handleAction(action, el) {
     switch (action) {
       case 'open-chat': openChat(el.dataset.id, { focus: true }); break;
+      case 'open-group': openGroup(el.dataset.id); break;
       case 'close-chat': closeChat(); break;
-      case 'tab': state.tab = el.dataset.tab; renderSide(); if (state.tab === 'requests' && global.innerWidth <= 760) document.body.classList.remove('nb-mobile-chat'); break;
+      case 'tab': state.tab = el.dataset.tab; state.search = ''; renderSide(); if (state.tab === 'requests' && global.innerWidth <= 760) document.body.classList.remove('nb-mobile-chat'); break;
       case 'open-add': openModal({ type: 'add' }); break;
+      case 'open-new': openModal({ type: 'new' }); break;
+      case 'open-create': openModal({ type: 'create', kind: el.dataset.kind === 'channel' ? 'channel' : 'group' }); break;
+      case 'open-catalog': openCatalog(); break;
+      case 'group-members': openModal({ type: 'members', id: el.dataset.id }); break;
+      case 'group-menu': openModal({ type: 'group', id: el.dataset.id }); break;
       case 'open-settings': openModal({ type: 'settings', focus: el.dataset.focus || '' }); break;
       case 'copy-code': copyCode(); break;
       case 'show-qr': openModal({ type: 'qr' }); break;
@@ -632,6 +802,42 @@
       case 'cancel-record': global.NebulaChat.cancelRecord(); break;
       default: break;
     }
+  }
+
+  function openCatalog() {
+    const localItems = Store.groups.filter((g) => g.catalog).map((g) => global.NebulaGroups.catalogItem(g));
+    state.catalog = { items: localItems, loading: !!Net.connected, at: Date.now() };
+    openModal({ type: 'catalog' });
+    if (!Net.connected) {
+      toast('Каталог недоступен без связи с relay. Показаны только ваши публичные группы.', 'info');
+      return;
+    }
+    Net.discoverCatalog(2800);
+    setTimeout(() => {
+      if (!state.catalog || !state.modal || state.modal.type !== 'catalog') return;
+      state.catalog.loading = false;
+      if (global.NebulaViews) global.NebulaViews.renderModal();
+    }, 3000);
+  }
+
+  function upsertCatalogItem(item) {
+    if (!item || !item.id) return;
+    const list = state.catalog.items;
+    const index = list.findIndex((x) => x.id === item.id);
+    const normalized = {
+      id: String(item.id),
+      type: item.type === 'channel' ? 'channel' : 'group',
+      name: String(item.name || 'Без названия').slice(0, 80),
+      about: String(item.about || '').slice(0, 240),
+      avatar: item.avatar || '',
+      color: item.color || '',
+      owner: item.owner || '',
+      ownerName: String(item.ownerName || '').slice(0, 60),
+      count: Number(item.count) || 0,
+      local: !!item.local
+    };
+    if (index >= 0) list[index] = { ...list[index], ...normalized };
+    else list.push(normalized);
   }
 
   async function copyCode() {
@@ -713,33 +919,64 @@
         friend.lastSeen = payload && payload.at ? payload.at : friend.lastSeen;
         Store.saveFriends();
         if (changed) {
-          if (state.activeId === id) renderMain();
+          if (state.activeType === 'friend' && state.activeId === id) renderMain();
           renderSide();
         }
       },
       onEvent(payload, topic) {
         receiveEvent(payload).catch((err) => console.warn('[ui] событие', err && err.message));
       },
+      onGroupPackage(payload, topic) {
+        if (global.NebulaGroups) global.NebulaGroups.receivePackage(payload, topic).catch((err) => console.warn('[ui] группа', err && err.message));
+      },
+      onJoinRequest(payload, topic, gid) {
+        if (global.NebulaGroups) global.NebulaGroups.receiveJoinRequest(payload, topic).catch((err) => console.warn('[ui] заявка в группу', err && err.message));
+      },
+      onCatalog(item) {
+        upsertCatalogItem(item);
+        if (state.modal && state.modal.type === 'catalog' && global.NebulaViews) global.NebulaViews.renderModal();
+      },
+      onCatalogDone(items) {
+        (items || []).forEach(upsertCatalogItem);
+        state.catalog.loading = false;
+        if (state.modal && state.modal.type === 'catalog' && global.NebulaViews) global.NebulaViews.renderModal();
+      },
       onPublished(meta) {
-        if (!meta || !meta.friendId || !meta.msgId) return;
+        if (!meta) return;
+        if (meta.gid && meta.msgId) {
+          const item = Store.updateGroupMessage(meta.gid, meta.msgId, { status: 'sent' });
+          if (item && state.activeType === 'group' && state.activeId === meta.gid) global.NebulaChat.renderMessages();
+          renderSide();
+          return;
+        }
+        if (!meta.friendId || !meta.msgId) return;
         const item = Store.updateMessage(meta.friendId, meta.msgId, { status: 'sent' });
-        if (item && state.activeId === meta.friendId) global.NebulaChat.renderMessages();
+        if (item && state.activeType === 'friend' && state.activeId === meta.friendId) global.NebulaChat.renderMessages();
         renderSide();
       },
       onQueued(meta) {
-        if (!meta || !meta.friendId || !meta.msgId) return;
+        if (!meta) return;
+        if (meta.gid && meta.msgId) {
+          Store.updateGroupMessage(meta.gid, meta.msgId, { status: 'sending' });
+          if (state.activeType === 'group' && state.activeId === meta.gid) global.NebulaChat.renderMessages();
+          renderSide();
+          return;
+        }
+        if (!meta.friendId || !meta.msgId) return;
         Store.updateMessage(meta.friendId, meta.msgId, { status: 'sending' });
-        if (state.activeId === meta.friendId) global.NebulaChat.renderMessages();
+        if (state.activeType === 'friend' && state.activeId === meta.friendId) global.NebulaChat.renderMessages();
         renderSide();
       }
     });
     Net.syncFriends(Store.friends.map((f) => f.id));
+    Net.syncGroups(Store.groups);
     setTimeout(() => Net.syncFriends(Store.friends.map((f) => f.id)), 1800);
   }
 
   async function receiveMessage(envelope, topic) {
     if (!envelope || !envelope.id || !envelope.from) return;
     if (!Store.identity || envelope.from === Store.identity.id) return;
+    if (envelope.gid) { await receiveGroupMessage(envelope, topic); return; }
     const friend = Store.getFriend(envelope.from);
     const clear = () => { if (topic) Net.clearRetained(topic); };
     if (!friend || !friend.pub || Store.isBlocked(envelope.from)) { clear(); return; }
@@ -785,6 +1022,116 @@
     }
     if (state.activeId === friend.id) global.NebulaChat.renderMessages();
     renderSide();
+  }
+
+  async function receiveGroupMessage(envelope, topic) {
+    const clear = () => { if (topic) Net.clearRetained(topic); };
+    const group = Store.getGroup(envelope.gid);
+    if (!group) { clear(); return; }
+    if (Store.isBlocked(envelope.from)) { clear(); return; }
+    const sender = global.NebulaGroups.memberById(group, envelope.from);
+    if (!sender) { clear(); return; }
+    // В канале публикуют только владелец и администраторы.
+    if (group.type === 'channel' && sender.role !== 'owner' && sender.role !== 'admin') { clear(); return; }
+
+    if (envelope.kind === 'file' && envelope.total && envelope.part) {
+      const done = await global.NebulaChat.receiveChunk(envelope);
+      if (done) {
+        for (let i = 0; i < (Number(envelope.total) || 0); i += 1) {
+          Net.clearRetained(Net.BASE + '/u/' + Store.identity.id + '/m/' + envelope.mid + '.' + i);
+        }
+        finalizeIncomingGroup(group, sender, done);
+      }
+      return;
+    }
+
+    if (envelope.kind !== 'text' || !envelope.sealed) { clear(); return; }
+    let data;
+    try {
+      const raw = global.NebulaGroups.keyFor(group, envelope.kv);
+      data = await P.openGroup(raw, envelope.sealed);
+    } catch (err) {
+      console.warn('[ui] не удалось расшифровать сообщение группы', group.id);
+      clear();
+      return;
+    }
+    const message = {
+      id: envelope.id,
+      from: envelope.from,
+      at: envelope.at || Date.now(),
+      kind: 'text',
+      text: String(data.text || '').slice(0, 6000),
+      status: 'read',
+      dir: envelope.from === Store.identity.id ? 'out' : 'in'
+    };
+    const isNew = !Store.groupMessages(group.id).some((m) => m.id === message.id);
+    Store.addGroupMessage(group.id, message);
+    clear();
+    if (isNew) afterIncomingGroup(group, sender, message.text, message.id);
+    if (state.activeType === 'group' && state.activeId === group.id) global.NebulaChat.renderMessages();
+    renderSide();
+  }
+
+  function finalizeIncomingGroup(group, sender, transfer) {
+    const message = {
+      id: transfer.mid,
+      from: sender.id,
+      at: transfer.at || Date.now(),
+      kind: transfer.type || 'file',
+      text: '',
+      meta: transfer.meta || null,
+      attachmentId: transfer.mid,
+      status: 'read',
+      dir: 'in'
+    };
+    const isNew = !Store.groupMessages(group.id).some((m) => m.id === message.id);
+    Store.addGroupMessage(group.id, message);
+    if (isNew) {
+      const label = message.kind === 'image' ? 'Изображение' : message.kind === 'voice' ? 'Голосовое сообщение' : (message.meta && message.meta.name ? message.meta.name : 'Файл');
+      afterIncomingGroup(group, sender, label, message.id);
+    }
+    if (state.activeType === 'group' && state.activeId === group.id) global.NebulaChat.renderMessages();
+    renderSide();
+  }
+
+  function afterIncomingGroup(group, sender, preview, messageId) {
+    const isActive = state.activeType === 'group' && state.activeId === group.id &&
+      document.visibilityState === 'visible' && document.hasFocus();
+    if (!isActive) {
+      Store.incGroupUnread(group.id);
+      state.unreadTotal = Store.unreadTotal();
+      updateTitle();
+      notifyGroupMessage(group, sender, preview, messageId);
+      playSound();
+    }
+    state.lastMessageAt = Date.now();
+  }
+
+  function notifyGroupMessage(group, sender, preview, messageId) {
+    if (!Store.settings.notifications) return;
+    const isChannel = group.type === 'channel';
+    const title = (isChannel ? 'Канал' : 'Группа') + ' · ' + (group.name || 'Nebula');
+    const body = sender && sender.id !== Store.identity.id ? (sender.name || 'Участник') + ': ' + String(preview || '').slice(0, 140) : String(preview || '').slice(0, 160);
+    try {
+      if (global.nebula && typeof global.nebula.notify === 'function') {
+        global.nebula.notify({ title, body, friendId: null, groupId: group.id, messageId, type: 'group' }).catch(() => {});
+      } else if (global.NebulaAndroid && typeof global.NebulaAndroid.notify === 'function') {
+        global.NebulaAndroid.notify(title, body, group.id);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function notifyJoin(group, name) {
+    if (!Store.settings.notifications) return;
+    const title = 'Заявка в ' + (group.type === 'channel' ? 'канал' : 'группу');
+    const body = (name || 'Кто-то') + ' хочет вступить в «' + (group.name || 'Nebula') + '»';
+    try {
+      if (global.nebula && typeof global.nebula.notify === 'function') {
+        global.nebula.notify({ title, body, friendId: null, groupId: group.id, type: 'join' }).catch(() => {});
+      } else if (global.NebulaAndroid && typeof global.NebulaAndroid.notify === 'function') {
+        global.NebulaAndroid.notify(title, body, group.id);
+      }
+    } catch (e) { /* ignore */ }
   }
 
   function finalizeIncoming(friend, transfer) {
@@ -1074,6 +1421,11 @@
     }
   }
 
+  function markActiveRead() {
+    if (state.activeType === 'group') markGroupRead(state.activeId);
+    else markConversationRead(state.activeId);
+  }
+
   async function markConversationRead(friendId) {
     const list = Store.messages(friendId);
     const ids = list.filter((m) => m.dir === 'in' && m.status !== 'read').map((m) => m.id).slice(-50);
@@ -1143,12 +1495,13 @@
 
   global.NebulaUI = {
     ICONS, PALETTE, state, esc, uid, initial, colorFor, avatarHtml, timeShort, fullTime, dayLabel,
-    formatBytes, formatDuration, toast, $, $$, myCode, myId, friendById, activeFriend,
-    openChat, closeChat, openModal, closeModal, render, renderSide, renderMain, renderNetBanner,
+    formatBytes, formatDuration, toast, $, $$, myCode, myId, friendById, activeFriend, activeGroup,
+    openChat, openGroup, closeChat, openModal, closeModal, render, renderSide, renderMain, renderNetBanner,
     startNet, sendEncryptedEvent, sendReceipt, addFriendByCode, acceptRequest, declineRequest, cancelRequest,
-    markConversationRead, copyCode, openSettings, togglePalette, closePalette, updateTitle, init,
+    markConversationRead, markGroupRead, copyCode, openSettings, togglePalette, closePalette, updateTitle, init,
     onAndroidBack, autoGrow, updateSendButton, avatarUploadTarget: () => avatarUploadTarget,
     setAvatarUploadTarget: (v) => { avatarUploadTarget = v; },
-    notifyMessage, notifyRequest, playSound
+    notifyMessage, notifyRequest, notifyJoin, playSound, openCatalog, upsertCatalogItem,
+    renderModal: () => { if (global.NebulaViews) global.NebulaViews.renderModal(); }
   };
 })(typeof window !== 'undefined' ? window : globalThis);

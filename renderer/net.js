@@ -37,6 +37,9 @@
     relayIndex: 0,
     relayName: '',
     friendIds: new Set(),
+    adminGroupIds: new Set(),
+    catalog: new Map(),
+    _catalogTimer: null,
     _manual: false,
     _retry: null,
     _heartbeat: null,
@@ -49,11 +52,25 @@
         request: BASE + '/u/' + id + '/r/+',
         accept: BASE + '/u/' + id + '/a/+',
         event: BASE + '/u/' + id + '/e',
+        group: BASE + '/u/' + id + '/g/+',
         status: BASE + '/u/' + id + '/s',
         message: (msgId) => BASE + '/u/' + id + '/m/' + msgId,
         requestFor: (reqId) => BASE + '/u/' + id + '/r/' + reqId,
-        acceptFor: (reqId) => BASE + '/u/' + id + '/a/' + reqId
+        acceptFor: (reqId) => BASE + '/u/' + id + '/a/' + reqId,
+        groupFor: (pid) => BASE + '/u/' + id + '/g/' + pid
       };
+    },
+
+    catalogTopic(gid) {
+      return BASE + '/c/' + gid;
+    },
+
+    groupJoinTopic(gid) {
+      return BASE + '/g/' + gid + '/j/+';
+    },
+
+    groupJoinFor(gid, reqId) {
+      return BASE + '/g/' + gid + '/j/' + reqId;
     },
 
     start(identity, relayIndex, handlers) {
@@ -72,6 +89,8 @@
       this._retry = null;
       if (this._heartbeat) clearInterval(this._heartbeat);
       this._heartbeat = null;
+      if (this._catalogTimer) clearTimeout(this._catalogTimer);
+      this._catalogTimer = null;
       if (this.client) {
         const client = this.client;
         this.client = null;
@@ -105,6 +124,40 @@
       this.friendIds.add(id);
       if (!this.connected || !this.client) return;
       this.client.subscribe(this.topics(id).status, { qos: 1 }, () => {});
+    },
+
+    syncGroups(groups) {
+      this.adminGroupIds = new Set(
+        (groups || [])
+          .filter((g) => g && g.id && (g.role === 'owner' || g.role === 'admin'))
+          .map((g) => g.id)
+      );
+      if (!this.connected || !this.client) return;
+      const list = [...this.adminGroupIds].map((id) => this.groupJoinTopic(id));
+      if (list.length) this.client.subscribe(list, { qos: 1 }, () => {});
+    },
+
+    discoverCatalog(waitMs) {
+      if (!this.connected || !this.client) return false;
+      const client = this.client;
+      const topic = BASE + '/c/+';
+      this.catalog = new Map();
+      try {
+        client.subscribe(topic, { qos: 1 }, () => {});
+      } catch (e) {
+        return false;
+      }
+      if (this._catalogTimer) clearTimeout(this._catalogTimer);
+      this._catalogTimer = setTimeout(() => {
+        this._catalogTimer = null;
+        try {
+          if (typeof client.unsubscribe === 'function') client.unsubscribe(topic, () => {});
+        } catch (e) { /* ignore */ }
+        if (typeof this.handlers.onCatalogDone === 'function') {
+          try { this.handlers.onCatalogDone([...this.catalog.values()]); } catch (e) { /* ignore */ }
+        }
+      }, Math.max(800, Number(waitMs) || 2600));
+      return true;
     },
 
     _emitStatus(state, detail) {
@@ -185,9 +238,11 @@
           my.inbox,
           my.request,
           my.accept,
-          my.event
+          my.event,
+          my.group
         ];
         for (const id of this.friendIds) topics.push(this.topics(id).status);
+        for (const id of this.adminGroupIds) topics.push(this.groupJoinTopic(id));
         client.subscribe(topics, { qos: 1 }, (err) => {
           if (err) console.warn('[net] подписка:', err.message);
         });
@@ -210,6 +265,24 @@
           const kind = slash >= 0 ? rest.slice(0, slash) : rest;
           const tail = slash >= 0 ? rest.slice(slash + 1) : '';
           this._receive(kind, data, topic, tail);
+          return;
+        }
+        if (topic.startsWith(BASE + '/c/')) {
+          const gid = topic.slice((BASE + '/c/').length);
+          if (!gid) return;
+          this.catalog.set(gid, data);
+          if (typeof this.handlers.onCatalog === 'function') {
+            try { this.handlers.onCatalog(data, gid); } catch (e) { /* ignore */ }
+          }
+          return;
+        }
+        if (topic.startsWith(BASE + '/g/')) {
+          const rest = topic.slice((BASE + '/g/').length).split('/');
+          if (rest.length >= 3 && rest[1] === 'j') {
+            if (typeof this.handlers.onJoinRequest === 'function') {
+              try { this.handlers.onJoinRequest(data, topic, rest[0], rest[2]); } catch (e) { /* ignore */ }
+            }
+          }
           return;
         }
         const statusMatch = /^nebula\/v1\/u\/([^/]+)\/s$/.exec(topic);
@@ -302,6 +375,8 @@
         if (typeof h.onAccept === 'function') h.onAccept(data, topic, tail);
       } else if (kind === 'e') {
         if (typeof h.onEvent === 'function') h.onEvent(data, topic);
+      } else if (kind === 'g') {
+        if (typeof h.onGroupPackage === 'function') h.onGroupPackage(data, topic);
       } else if (kind === 'friend-status') {
         if (typeof h.onPresence === 'function') h.onPresence(data, tail);
       }
@@ -371,6 +446,40 @@
         }
       };
       send(0);
+    },
+
+    sendGroupPackage(targetId, payload) {
+      const topic = this.topics(targetId).groupFor(payload.gid + '.' + (payload.rev || 0) + '.' + (payload.t || 'group'));
+      return this._publish(topic, payload, { qos: 1, retain: true });
+    },
+
+    sendJoinRequest(groupId, payload) {
+      return this._publish(this.groupJoinFor(groupId, payload.id), payload, { qos: 1, retain: true });
+    },
+
+    publishCatalog(group) {
+      const payload = {
+        v: 1,
+        id: group.id,
+        type: group.type,
+        name: String(group.name || '').slice(0, 80),
+        about: String(group.about || '').slice(0, 240),
+        avatar: group.avatar || '',
+        color: group.color || '',
+        owner: group.owner || '',
+        ownerName: String(group.ownerName || '').slice(0, 60),
+        count: (group.members || []).length,
+        at: Date.now()
+      };
+      return this._publish(this.catalogTopic(group.id), payload, { qos: 1, retain: true });
+    },
+
+    clearCatalog(groupId) {
+      return this._publish(this.catalogTopic(groupId), '', { qos: 1, retain: true });
+    },
+
+    clearGroupJoin(groupId, reqId) {
+      return this._publish(this.groupJoinFor(groupId, reqId), '', { qos: 1, retain: true });
     },
 
     clearRetained(topic) {

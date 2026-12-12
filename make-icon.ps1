@@ -1,4 +1,4 @@
-Add-Type -AssemblyName System.Drawing
+﻿Add-Type -AssemblyName System.Drawing
 
 # Nebula — иконка приложения: тёмная «капсула» с мягким свечением и монограммой N.
 $size = 256

@@ -396,7 +396,10 @@ public class MainActivity extends Activity {
 
     private void injectOpenChat(String friendId) {
         if (web == null) return;
-        web.evaluateJavascript("window.NebulaUI && NebulaUI.openChat('" + friendId.replace("'", "") + "')", null);
+        String safe = friendId == null ? "" : friendId.replace("'", "");
+        web.evaluateJavascript("(function(){try{var id='" + safe + "';if(!window.NebulaUI)return;"
+                + "if(window.NebulaStore&&NebulaStore.getGroup&&NebulaStore.getGroup(id))NebulaUI.openGroup(id);"
+                + "else NebulaUI.openChat(id);}catch(e){}})()", null);
     }
 
     @Override
